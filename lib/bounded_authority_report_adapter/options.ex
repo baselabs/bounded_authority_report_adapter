@@ -37,7 +37,11 @@ defmodule BoundedAuthorityReportAdapter.Options do
   @type schema :: %{atom() => kind()}
 
   @approval_bounds_schema Map.new(Map.from_struct(%Bounds{}), fn {key, _} -> {key, :integer} end)
-  @record_bounds_schema %{string_bytes: :integer, resource_count: :integer, record_bytes: :integer}
+  @record_bounds_schema %{
+    string_bytes: :integer,
+    resource_count: :integer,
+    record_bytes: :integer
+  }
 
   # The options each kind of entry point accepts, on both suite surfaces. V3.sign_grant/3
   # accepts :role_attestation here only to refuse it with its own closed error.
