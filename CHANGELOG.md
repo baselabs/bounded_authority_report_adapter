@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [1.5.1]: 2026-11-28
 
 - Return `:invalid_action_approval` for malformed action approval record fields and
   bounds options on both suites. Protocol value and limit violations still return

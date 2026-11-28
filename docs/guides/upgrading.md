@@ -3,6 +3,15 @@
 Per-version notes, newest first. For the protocol package's own release notes, see its
 CHANGELOG; this page covers THIS library's releases.
 
+## 1.5.1
+
+Run `mix deps.update bounded_authority_report_adapter`; the `~> 1.5` requirement already
+admits it. `sign_action_approval/3` on either suite now returns
+`{:error, :invalid_action_approval}` for a malformed input map, record field or bounds
+option, as the [errors guide](errors.md#action-approval-signing) documents. Version 1.5.0
+returned `{:error, {:producer_error, :invalid}}` for some of these inputs. Protocol value
+and limit violations still return `{:error, {:producer_error, :invalid}}`.
+
 ## 1.5.0
 
 Set the adapter dependency to `~> 1.5` and run
