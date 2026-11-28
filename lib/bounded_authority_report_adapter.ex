@@ -1134,8 +1134,9 @@ defmodule BoundedAuthorityReportAdapter do
 
   @typedoc "Optional protocol bounds, record ceilings, and explicit resource-set canonicalization."
   @type action_approval_opts :: %{
-          optional(:bounds) => BoundedAuthorityProtocol.V1.Bounds.t() | map(),
-          optional(:record_bounds) => BoundedAuthorityProtocol.ActionApproval.V1.record_bounds(),
+          optional(:bounds) => BoundedAuthorityProtocol.V1.Bounds.t() | map() | keyword(),
+          optional(:record_bounds) =>
+            BoundedAuthorityProtocol.ActionApproval.V1.record_bounds() | keyword(),
           optional(:canonicalize_resources) => boolean()
         }
 
@@ -1163,6 +1164,11 @@ defmodule BoundedAuthorityReportAdapter do
   through `c:key_snapshot/1`. Pass `:bounds` and `:record_bounds` to tighten ceilings.
   Resources must already be in strict UTF-8 byte order unless `canonicalize_resources: true`
   explicitly requests sorting and deduplication. The default options are empty.
+
+  Malformed options and missing, unexpected or wrongly typed fields in the input
+  or record return `{:error, :invalid_action_approval}` before reading the key snapshot.
+  The protocol checks record values, assertion claim values and ceilings. A producer
+  refusal returns `{:error, {:producer_error, :invalid}}`.
 
   ```elixir
   alias BoundedAuthorityProtocol.ActionApproval.V1, as: Approval

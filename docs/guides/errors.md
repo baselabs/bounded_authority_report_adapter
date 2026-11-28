@@ -64,9 +64,10 @@ unknown key (a misspelling such as `role_attestaton:`, or a string key), a prese
 the wrong kind (`proof_id: nil`, `issued_at: "now"`, `bounds: :maximum`), a list that is
 not a keyword list with unique atom keys (for example `[:bounds]`, or `:bounds` given
 twice), a struct, and any other value such as `nil`, an atom, a number, a tuple or a
-binary. The same holds for a nested `:bounds` value, which may itself be a map or a
-keyword list (a malformed `:role_attestation` value is `:invalid_role_attestation`, below).
-Calling an entry point without the options argument means `%{}`.
+binary. A nested `:bounds` value may be a plain map, a keyword list with unique atom keys,
+or a `BoundedAuthorityProtocol.V1.Bounds` struct. A malformed `:role_attestation` value is
+`:invalid_role_attestation` (see below). Calling an entry point without the options argument
+means `%{}`.
 
 | Atom | Meaning | What to check | Fix |
 |---|---|---|---|
@@ -75,7 +76,7 @@ Calling an entry point without the options argument means `%{}`.
 | `:invalid_grant` | The input is not a map; `issuer`, `grant_id` or `holder_thumbprint` is missing or not a binary; `issued_at`, `not_before` or `expires_at` is missing or not an integer; `audiences` is missing, empty, improper or not all strings; or `operations` is missing, empty or not a list. | The map against `grant_input()`. | Fix the grant fields. |
 | `:invalid_role_attestation` | The `:role_attestation` option of `sign_grant/3` is malformed (including an explicit `nil`); the protocol package's `BoundedAuthorityProtocol.RoleAttestation.V1.verify_attestation/2` rejected it (attestor signature, subject, self-attestation, window containment, `now` outside `[nbf, exp)`); or the attested role is not `"issuer"`. On the `V3` surface, any `:role_attestation` option. | The compact is a `bap-role-attestation/1` attestation for the handle's own key; the attestor key and its validity window are the ones you trust; `now` is the time you mean. | Fix the attestation or the trusted attestor key. The subject always comes from the handle, never from the option. |
 | `:invalid_content_assertion` | The options are invalid (see above), or a `sign_content_assertion/3` input field (`jti`, `iss`, `aud`, `sub`, `profile`, `profile_digest`, `content_digest`, `prev` as binaries; `gen`, `iat`, `nbf`, `exp` as integers) is missing or of the wrong type. | The map against `content_assertion_input()`; the options' shape. | Fix the input or the options. |
-| `:invalid_action_approval` | An input field or option is missing or malformed, or the input contains an unexpected field. | The typed record, assertion identifiers, explicit times and options. | Fix the input or the options. |
+| `:invalid_action_approval` | The input map, record, or options have the wrong shape. | The fields and types under [Action approval signing](#action-approval-signing). | Fix the input or the options. |
 | `:invalid_transition` | The input is not a map; `transition_id`, `chain_id` or `next_key_id` is missing or not a binary; `effective_at` is missing or not an integer; or `next_public_key` is not a 32-byte binary (major 1) or a 65-byte P-256 point on the curve (`V3`). | The map against `transition_input()`. | Fix the transition fields. |
 
 ## The V3 surface
@@ -164,8 +165,25 @@ and raises a Mix error when Igniter is absent. See the task documentation and th
 ## Action approval signing
 
 `sign_action_approval/3` returns `{:ok, %{record: bytes, content_assertion: compact}}`
-on either suite surface. Invalid input fields or options return `:invalid_action_approval`.
-An unavailable or malformed key snapshot, or an Ed25519 snapshot key that is not torsion
-free, returns `:invalid_key_handle`. Invalid record
-semantics, assertion claims or limits return `{:producer_error, :invalid}`. A provider failure,
-an invalid signature or a failure to self-verify returns `:signing_failed`.
+on either suite surface.
+
+- `:invalid_action_approval` covers missing or unexpected fields in the input map or the
+  `BoundedAuthorityProtocol.ActionApproval.V1.Record` struct. The adapter requires binaries
+  for `:jti`, `:iss`, `:aud` and the record's fields other than `:resources`, and integers
+  for `:iat`, `:nbf` and `:exp`. It checks that `:resources` is a proper list of binaries,
+  inspecting at most the profile's resource item ceiling. When supplied,
+  `:canonicalize_resources` must be a boolean. The `:bounds` and `:record_bounds` options
+  accept known ceiling names with integer values in a plain map or a keyword list with
+  unique atom keys. The `:bounds` option also accepts a complete
+  `BoundedAuthorityProtocol.V1.Bounds` struct.
+- `:invalid_key_handle` covers an unavailable snapshot or a malformed snapshot tuple.
+  The snapshot must supply `{key_id, public_key, reference}` with a nonempty binary key ID
+  and a public key accepted by the selected suite. Ed25519 approval signing requires a
+  torsion-free public key.
+- `{:producer_error, :invalid}` covers protocol rules for record contents, assertion
+  claims and ceiling values. Examples include an empty resource list, too many resources,
+  unordered resources without canonicalization, invalid UTF-8, a binary revision digest
+  of the wrong width, a key ID that violates the protocol's syntax or byte ceiling, an
+  inverted time window and a ceiling outside its permitted range.
+- `:signing_failed` covers a provider failure during signing, an invalid signature, or a
+  failure to self-verify.

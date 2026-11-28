@@ -6,6 +6,7 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
   alias BoundedAuthorityProtocol.ContentAssertion.ES256.V1, as: ES256
   alias BoundedAuthorityProtocol.ContentAssertion.V1, as: Ed25519
   alias BoundedAuthorityProtocol.Ed25519, as: Ed25519Keys
+  alias BoundedAuthorityProtocol.V1.Bounds
   alias BoundedAuthorityProtocol.V1.HistoricalPublicKey
   alias BoundedAuthorityReportAdapter, as: Adapter
   alias BoundedAuthorityReportAdapter.TestKeys
@@ -319,6 +320,128 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
       assert Agent.get(pid, & &1.calls) == []
       Agent.update(pid, &%{&1 | mode: :wrong_key})
       assert {:error, :signing_failed} = signer.sign_action_approval(input, handle(pid))
+    end
+  end
+
+  test "malformed approval record fields fail before custody on both suites", state do
+    vector = approval_vector("es256-verified")
+    assert {:ok, record} = Approval.decode_record(raw(vector["record"]))
+
+    scalar_fields =
+      for field <- [:subject, :action, :request_id, :approver_role, :revision_digest] do
+        {field, Map.replace!(record, field, nil)}
+      end
+
+    malformed =
+      scalar_fields ++
+        [
+          {:missing_field, Map.delete(record, :subject)},
+          {:extra_field, Map.put(record, :extra, "unexpected")},
+          {:substituted_field, record |> Map.delete(:subject) |> Map.put(:extra, "unexpected")},
+          {:non_list_resources, %{record | resources: "resource"}},
+          {:non_binary_resource, %{record | resources: ["resource", 1]}},
+          {:improper_resource_list, %{record | resources: ["resource" | :tail]}}
+        ]
+
+    for suite <- [:eddsa, :es256], {case_name, malformed_record} <- malformed do
+      pid = Map.fetch!(state, suite)
+      signer = signer(suite)
+
+      assert {:error, :invalid_action_approval} =
+               signer.sign_action_approval(approval_input(malformed_record), handle(pid)),
+             "#{suite}: #{case_name}"
+
+      assert Agent.get(pid, &{&1.snapshots, &1.calls}) == {0, []}
+    end
+  end
+
+  test "malformed nested approval options fail before custody on both suites", state do
+    vector = approval_vector("es256-verified")
+    assert {:ok, record} = Approval.decode_record(raw(vector["record"]))
+    input = approval_input(record)
+    bounds = Bounds.maximum()
+
+    malformed = [
+      %{bounds: %{"compact_bytes" => 1}},
+      %{bounds: %{unknown_ceiling: 1}},
+      %{bounds: %{compact_bytes: "1"}},
+      [bounds: [compact_bytes: "1"]],
+      %{bounds: %{bounds | compact_bytes: "1"}},
+      %{bounds: Map.put(bounds, :extra, 1)},
+      %{bounds: Map.delete(bounds, :compact_bytes)},
+      %{record_bounds: %{"record_bytes" => 1}},
+      %{record_bounds: %{unknown_ceiling: 1}},
+      %{record_bounds: %{record_bytes: "1"}},
+      [record_bounds: [record_bytes: "1"]],
+      %{record_bounds: bounds}
+    ]
+
+    for suite <- [:eddsa, :es256], opts <- malformed do
+      pid = Map.fetch!(state, suite)
+      signer = signer(suite)
+
+      assert {:error, :invalid_action_approval} =
+               signer.sign_action_approval(input, handle(pid), opts),
+             "#{suite}: #{inspect(opts)}"
+
+      assert Agent.get(pid, &{&1.snapshots, &1.calls}) == {0, []}
+    end
+  end
+
+  test "well-shaped approval input still follows protocol rules on both suites", state do
+    vector = approval_vector("es256-verified")
+    assert {:ok, record} = Approval.decode_record(raw(vector["record"]))
+    input = approval_input(record)
+
+    invalid_records = [
+      %{record | subject: ""},
+      %{record | action: <<255>>},
+      %{record | request_id: "not a URI:"},
+      %{record | revision_digest: <<0>>},
+      %{record | resources: []},
+      %{record | resources: ["z", "a"]},
+      %{record | resources: ["a", "a"]}
+    ]
+
+    invalid_options = [
+      %{bounds: %{digest_bytes: 31}},
+      %{bounds: %{compact_bytes: 65_537}},
+      %{record_bounds: %{record_bytes: 0}},
+      %{record_bounds: %{record_bytes: 1}},
+      %{record_bounds: %{resource_count: 4_097}}
+    ]
+
+    producer_refusals =
+      Enum.map(invalid_records, &{approval_input(&1), %{}}) ++
+        Enum.map(invalid_options, &{input, &1}) ++
+        [
+          {%{input | jti: ""}, %{}},
+          {%{input | exp: input.nbf}, %{}},
+          {approval_input(%{record | resources: List.duplicate("resource", 4_097)}),
+           %{canonicalize_resources: true}}
+        ]
+
+    for suite <- [:eddsa, :es256] do
+      pid = Map.fetch!(state, suite)
+      signer = signer(suite)
+
+      for {invalid_input, opts} <- producer_refusals do
+        assert {:error, {:producer_error, :invalid}} =
+                 signer.sign_action_approval(invalid_input, handle(pid), opts)
+      end
+
+      assert Agent.get(pid, & &1.calls) == []
+
+      at_ceiling = %{record | resources: List.duplicate("resource", 4_096)}
+
+      assert {:ok, %{record: bytes}} =
+               signer.sign_action_approval(approval_input(at_ceiling), handle(pid),
+                 bounds: Bounds.maximum(),
+                 record_bounds: [resource_count: 4_096],
+                 canonicalize_resources: true
+               )
+
+      assert {:ok, %Approval.Record{resources: ["resource"]}} = Approval.decode_record(bytes)
     end
   end
 

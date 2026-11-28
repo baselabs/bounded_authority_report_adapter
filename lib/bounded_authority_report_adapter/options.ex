@@ -24,8 +24,20 @@ defmodule BoundedAuthorityReportAdapter.Options do
   # closed error. Omitting the options argument is each sign_*/3's %{} default and never
   # reaches here.
 
-  @type kind :: :integer | :binary | :boolean | :bounds | :role_attestation
+  alias BoundedAuthorityProtocol.V1.Bounds
+
+  @type kind ::
+          :integer
+          | :binary
+          | :boolean
+          | :bounds
+          | :approval_bounds
+          | :record_bounds
+          | :role_attestation
   @type schema :: %{atom() => kind()}
+
+  @approval_bounds_schema Map.new(Map.from_struct(%Bounds{}), fn {key, _} -> {key, :integer} end)
+  @record_bounds_schema %{string_bytes: :integer, resource_count: :integer, record_bytes: :integer}
 
   # The options each kind of entry point accepts, on both suite surfaces. V3.sign_grant/3
   # accepts :role_attestation here only to refuse it with its own closed error.
@@ -35,7 +47,11 @@ defmodule BoundedAuthorityReportAdapter.Options do
     grant: %{bounds: :bounds, role_attestation: :role_attestation},
     key_transition: %{bounds: :bounds},
     content_assertion: %{bounds: :bounds},
-    action_approval: %{bounds: :bounds, record_bounds: :bounds, canonicalize_resources: :boolean}
+    action_approval: %{
+      bounds: :approval_bounds,
+      record_bounds: :record_bounds,
+      canonicalize_resources: :boolean
+    }
   }
 
   @role_attestation_keys [:compact, :attestor, :now]
@@ -97,8 +113,15 @@ defmodule BoundedAuthorityReportAdapter.Options do
   defp value(:integer, value) when is_integer(value), do: {:ok, value}
   defp value(:binary, value) when is_binary(value), do: {:ok, value}
   defp value(:bounds, value) when is_map(value) and not is_struct(value), do: {:ok, value}
-  defp value(:bounds, %BoundedAuthorityProtocol.V1.Bounds{} = value), do: {:ok, value}
+  defp value(:bounds, %Bounds{} = value), do: {:ok, value}
   defp value(:bounds, value) when is_list(value), do: keyword_value(value)
+
+  defp value(:approval_bounds, %Bounds{} = bounds)
+       when map_size(bounds) == map_size(@approval_bounds_schema) + 1,
+       do: nested_options(Map.from_struct(bounds), @approval_bounds_schema)
+
+  defp value(:approval_bounds, value), do: nested_options(value, @approval_bounds_schema)
+  defp value(:record_bounds, value), do: nested_options(value, @record_bounds_schema)
 
   defp value(:role_attestation, value) when is_list(value) do
     with {:ok, map} <- keyword_to_map(value), do: value(:role_attestation, map)
@@ -114,6 +137,13 @@ defmodule BoundedAuthorityReportAdapter.Options do
   end
 
   defp value(_kind, _value), do: :error
+
+  defp nested_options(value, schema) do
+    case normalize(value, schema) do
+      {:ok, map} -> {:ok, map}
+      {:error, _key} -> :error
+    end
+  end
 
   defp keyword_value(list) do
     case keyword_to_map(list) do

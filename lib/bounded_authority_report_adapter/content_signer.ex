@@ -8,6 +8,7 @@ defmodule BoundedAuthorityReportAdapter.ContentSigner do
   alias BoundedAuthorityReportAdapter.Options
 
   @approval_profile "bap-action-approval/1"
+  @approval_resource_ceiling 4_096
   @binary_fields [:jti, :iss, :aud, :sub, :profile, :profile_digest, :content_digest, :prev]
   @integer_fields [:gen, :iat, :nbf, :exp]
 
@@ -29,6 +30,7 @@ defmodule BoundedAuthorityReportAdapter.ContentSigner do
   def approval(input, opts, sign) do
     with {:ok, opts} <- approval_options(opts),
          {:ok, record, claims} <- approval_input(input),
+         :ok <- approval_record_shape(record),
          bounds = Map.get(opts, :bounds, %{}),
          record_bounds = Map.get(opts, :record_bounds, %{}),
          canonicalize? = Map.get(opts, :canonicalize_resources, false),
@@ -109,7 +111,7 @@ defmodule BoundedAuthorityReportAdapter.ContentSigner do
 
   defp approval_input(
          %{
-           record: %Approval.Record{} = record,
+           record: record,
            jti: jti,
            iss: iss,
            aud: aud,
@@ -124,6 +126,33 @@ defmodule BoundedAuthorityReportAdapter.ContentSigner do
   end
 
   defp approval_input(_input), do: {:error, :invalid_action_approval}
+
+  defp approval_record_shape(
+         %Approval.Record{
+           subject: subject,
+           action: action,
+           request_id: request_id,
+           approver_role: role,
+           revision_digest: digest,
+           resources: resources
+         } = record
+       )
+       when map_size(record) == 7 and is_binary(subject) and is_binary(action) and
+              is_binary(request_id) and is_binary(role) and is_binary(digest) do
+    approval_resources_shape(resources, @approval_resource_ceiling)
+  end
+
+  defp approval_record_shape(_record), do: {:error, :invalid_action_approval}
+
+  defp approval_resources_shape([], _remaining), do: :ok
+
+  # Action Approval V1 fixes the resource ceiling. The producer refuses any longer list.
+  defp approval_resources_shape([_ | _], 0), do: :ok
+
+  defp approval_resources_shape([name | rest], remaining) when is_binary(name),
+    do: approval_resources_shape(rest, remaining - 1)
+
+  defp approval_resources_shape(_resources, _remaining), do: {:error, :invalid_action_approval}
 
   defp approval_assertion(claims, record, digest) do
     Map.merge(claims, %{

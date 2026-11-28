@@ -670,7 +670,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   @doc """
   Signs one action approval record with the ES256 content-assertion profile.
 
-  Uses the record and options of `BoundedAuthorityReportAdapter.sign_action_approval/3`,
+  Uses the input, options and error contract of `BoundedAuthorityReportAdapter.sign_action_approval/3`,
   with a P-256 signing reference from `c:BoundedAuthorityReportAdapter.key_snapshot/1`.
   Verify the returned bytes with `BoundedAuthorityProtocol.ActionApproval.V1.verify_es256/3`.
 

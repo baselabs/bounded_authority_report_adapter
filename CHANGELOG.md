@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Return `:invalid_action_approval` for malformed action approval record fields and
+  bounds options on both suites. Protocol value and limit violations still return
+  `{:producer_error, :invalid}`.
+
 ## [1.5.0]: 2026-11-28
 
 - Add ES256 content assertion signing and action approval signing for Ed25519 and
