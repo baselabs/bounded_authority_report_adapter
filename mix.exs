@@ -183,7 +183,7 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
   defp docs do
     [
       main: "readme",
-      source_ref: "v#{@version}",
+      source_ref: "baselabs_bounded_authority_report_adapter-v#{@version}",
       source_url: @source_url,
       assets: %{"examples/files" => "files"},
       # CI builds the docs under MIX_ENV=test, which also compiles test/support/; only the

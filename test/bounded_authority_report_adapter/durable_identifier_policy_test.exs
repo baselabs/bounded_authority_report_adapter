@@ -8,7 +8,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicyTest do
           %{
             path: "mix.exs",
             kind: :package_source_ref,
-            name: ~s(source_ref: "v\#{@version}")
+            name: ~s(source_ref: "baselabs_bounded_authority_report_adapter-v\#{@version}")
           },
           %{
             path: "lib/bounded_authority_report_adapter.ex",
@@ -36,6 +36,11 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicyTest do
           },
           %{
             path: "docs/example.md",
+            kind: :package_source_ref,
+            name: ~s(source_ref: "v\#{@version}")
+          },
+          %{
+            path: "mix.exs",
             kind: :package_source_ref,
             name: ~s(source_ref: "v\#{@version}")
           },

@@ -2,8 +2,9 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
   @moduledoc false
 
   @owned_roots ["lib", "test", "scripts", "config", "examples"]
+  @source_ref ~S(source_ref: "baselabs_bounded_authority_report_adapter-v#{@version}")
   @contract_identities MapSet.new([
-                         {"mix.exs", :package_source_ref, ~S(source_ref: "v#{@version}")},
+                         {"mix.exs", :package_source_ref, @source_ref},
                          {"lib/bounded_authority_report_adapter.ex", :external_wire_module,
                           "BoundedAuthorityProtocol.V1"},
                          {"docs/guides/framework-integration.md", :wire_scheme, "ba_protocol_v1"},
@@ -142,7 +143,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
     package =
       "mix.exs"
       |> File.read!()
-      |> then(&Regex.scan(~r/source_ref:\s*"v(?:#\{@version\}|\d+)"/, &1))
+      |> then(&Regex.scan(~r/source_ref:\s*"(?:baselabs_[a-z_]+-)?v(?:#\{@version\}|\d+)"/, &1))
       |> Enum.map(fn [name] -> %{path: "mix.exs", kind: :package_source_ref, name: name} end)
 
     wire_modules =
