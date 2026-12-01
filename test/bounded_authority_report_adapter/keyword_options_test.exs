@@ -116,13 +116,21 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
       ec_next: key.(:p256, "ec-next-key-1", :holder, "ec-next")
     }
 
-    {:ok, %{grant: grant}} =
-      Adapter.sign_grant(grant_input(keys.holder, V1.Operation), {Handle, keys.issuer})
+    # Built once: the grant expiry reads the clock, so two calls compared for equality must
+    # sign the same input.
+    grant_input = grant_input(keys.holder, V1.Operation)
+    ec_grant_input = grant_input(keys.ec_holder, ProtocolV3.Operation)
 
-    {:ok, %{grant: ec_grant}} =
-      V3.sign_grant(grant_input(keys.ec_holder, ProtocolV3.Operation), {Handle, keys.ec_issuer})
+    {:ok, %{grant: grant}} = Adapter.sign_grant(grant_input, {Handle, keys.issuer})
+    {:ok, %{grant: ec_grant}} = V3.sign_grant(ec_grant_input, {Handle, keys.ec_issuer})
 
-    %{keys: keys, grant: grant, ec_grant: ec_grant}
+    %{
+      keys: keys,
+      grant: grant,
+      ec_grant: ec_grant,
+      grant_input: grant_input,
+      ec_grant_input: ec_grant_input
+    }
   end
 
   test "a keyword :issued_at sets the proof's issued-at time", %{keys: keys, grant: grant} do
@@ -136,9 +144,9 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     assert {:ok, %{issued_at: ^issued_at}} = V1.decode_proof(proof, %{})
   end
 
-  test "a keyword :role_attestation runs the gate exactly as the map form does", %{keys: keys} do
+  test "a keyword :role_attestation runs the gate exactly as the map form does",
+       %{keys: keys, grant_input: input} do
     attestation = attestation(keys, "holder")
-    input = grant_input(keys.holder, V1.Operation)
 
     for opts <- [%{role_attestation: attestation}, [role_attestation: attestation]] do
       assert Adapter.sign_grant(input, {Handle, keys.issuer}, opts) ==
@@ -337,7 +345,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
 
   ## entry points and options
 
-  defp entry_points(%{keys: keys, grant: grant, ec_grant: ec_grant} = context) do
+  defp entry_points(%{keys: keys} = context) do
     probe = Map.get(context, :probe)
     assertion = assertion()
     holder = probe || {Handle, keys.holder}
@@ -345,7 +353,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     issuer = probe || {Handle, keys.issuer}
     ec_issuer = probe || {Handle, keys.ec_issuer}
 
-    entry_point_calls(keys, grant, ec_grant, assertion, holder, ec_holder, issuer, ec_issuer)
+    entry_point_calls(context, assertion, holder, ec_holder, issuer, ec_issuer)
   end
 
   defp assertion do
@@ -367,15 +375,16 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     }
   end
 
-  defp entry_point_calls(keys, grant, ec_grant, assertion, holder, ec_holder, issuer, ec_issuer) do
+  defp entry_point_calls(context, assertion, holder, ec_holder, issuer, ec_issuer) do
+    %{keys: keys, grant: grant, ec_grant: ec_grant} = context
+
     [
       {"sign_report", &Adapter.sign_report(report(grant, "https://api.example/x"), holder, &1),
        :invalid_report},
       {"sign_local_loopback_report",
        &Adapter.sign_local_loopback_report(report(grant, "http://127.0.0.1:4000/x"), holder, &1),
        :invalid_report},
-      {"sign_grant", &Adapter.sign_grant(grant_input(keys.holder, V1.Operation), issuer, &1),
-       :invalid_grant},
+      {"sign_grant", &Adapter.sign_grant(context.grant_input, issuer, &1), :invalid_grant},
       {"sign_anchor", &Adapter.sign_anchor(anchor_input(), holder, &1), :invalid_anchor},
       {"sign_key_transition",
        &Adapter.sign_key_transition(transition_input(keys.next), holder, &1),
@@ -385,9 +394,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
       {"V3.sign_report",
        &V3.sign_report(report(ec_grant, "https://api.example/x"), ec_holder, &1),
        :invalid_report},
-      {"V3.sign_grant",
-       &V3.sign_grant(grant_input(keys.ec_holder, ProtocolV3.Operation), ec_issuer, &1),
-       :invalid_grant},
+      {"V3.sign_grant", &V3.sign_grant(context.ec_grant_input, ec_issuer, &1), :invalid_grant},
       {"V3.sign_anchor", &V3.sign_anchor(anchor_input(), ec_holder, &1), :invalid_anchor},
       {"V3.sign_key_transition",
        &V3.sign_key_transition(transition_input(keys.ec_next), ec_holder, &1),
@@ -434,7 +441,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     context |> Map.put(:probe, probe) |> entry_points() |> List.keyfind(name, 0)
   end
 
-  defp two_argument_calls(%{keys: keys, grant: grant, ec_grant: ec_grant}) do
+  defp two_argument_calls(%{keys: keys, grant: grant, ec_grant: ec_grant} = context) do
     holder = {Handle, keys.holder}
     ec_holder = {Handle, keys.ec_holder}
 
@@ -442,10 +449,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
       {"sign_anchor", fn -> Adapter.sign_anchor(anchor_input(), holder) end},
       {"sign_key_transition",
        fn -> Adapter.sign_key_transition(transition_input(keys.next), holder) end},
-      {"sign_grant",
-       fn ->
-         Adapter.sign_grant(grant_input(keys.holder, V1.Operation), {Handle, keys.issuer})
-       end},
+      {"sign_grant", fn -> Adapter.sign_grant(context.grant_input, {Handle, keys.issuer}) end},
       {"sign_report",
        fn -> Adapter.sign_report(report(grant, "https://api.example/x"), holder) end},
       {"sign_local_loopback_report",
@@ -455,12 +459,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
       {"V3.sign_report",
        fn -> V3.sign_report(report(ec_grant, "https://api.example/x"), ec_holder) end},
       {"V3.sign_grant",
-       fn ->
-         V3.sign_grant(
-           grant_input(keys.ec_holder, ProtocolV3.Operation),
-           {Handle, keys.ec_issuer}
-         )
-       end},
+       fn -> V3.sign_grant(context.ec_grant_input, {Handle, keys.ec_issuer}) end},
       {"V3.sign_anchor", fn -> V3.sign_anchor(anchor_input(), ec_holder) end},
       {"V3.sign_key_transition",
        fn -> V3.sign_key_transition(transition_input(keys.ec_next), ec_holder) end},
