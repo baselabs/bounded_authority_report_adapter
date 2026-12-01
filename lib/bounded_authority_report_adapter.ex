@@ -233,6 +233,8 @@ defmodule BoundedAuthorityReportAdapter do
   `:invalid_key_handle` means a missing, failed or malformed key callback/identity.
   `:holder_key_mismatch` and `:grant_window_mismatch` mean the grant names a different
   holder key or the proof's issue time is outside the grant window.
+  `:operation_mismatch` and `:selector_mismatch` mean the grant does not name the
+  operation or the arguments do not satisfy that operation's selectors.
   `:signing_failed` means a failed signing callback, a non-64-byte signature or failure
   of the wrong-key signature self-check. `{:producer_error, :invalid}` means a protocol
   producer or assembler refused a canonical value or resource limit. These errors carry
@@ -242,6 +244,8 @@ defmodule BoundedAuthorityReportAdapter do
           :invalid_report
           | :holder_key_mismatch
           | :grant_window_mismatch
+          | :operation_mismatch
+          | :selector_mismatch
           | :invalid_key_handle
           | :signing_failed
           | {:producer_error, :invalid}
@@ -441,7 +445,8 @@ defmodule BoundedAuthorityReportAdapter do
   A verifier checks the pair with `BoundedAuthorityProtocol.V1.check_envelope/2`.
 
   Before calling `sign/3`, the adapter compares the grant's holder thumbprint with
-  the resolved public key and checks the proof's issue time against the grant window.
+  the resolved public key, checks the proof's issue time against the grant window, and
+  checks that the grant names the operation and that the arguments satisfy its selectors.
   Issuer trust, verification time and current revocation remain verifier and host checks.
 
   ## Parameters
@@ -477,6 +482,9 @@ defmodule BoundedAuthorityReportAdapter do
     * `:holder_key_mismatch`: the handle's public key does not match the grant's holder thumbprint.
     * `:grant_window_mismatch`: the proof's issue time is outside the grant's
       validity window, from `nbf` (inclusive) to `exp` (exclusive).
+    * `:operation_mismatch`: the grant does not name the report's operation.
+    * `:selector_mismatch`: the cast arguments do not satisfy the selectors of the
+      grant's operation.
     * `:signing_failed`: `sign/3` failed, returned something other than
       `{:ok, <<_::512>>}`, or returned a signature that does not verify against the
       handle's public key.
@@ -526,6 +534,7 @@ defmodule BoundedAuthorityReportAdapter do
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_proof_signing_input(proof, bounds),
          :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
+         :ok <- validate_operation_for_proof(grant, report, bounds),
          {:ok, proof_compact} <-
            sign_and_assemble(
              snapshot,
@@ -573,8 +582,9 @@ defmodule BoundedAuthorityReportAdapter do
 
     * `:invalid_report`: as for `sign_report/3`, or the nonce is missing, empty or not a
       string.
-    * `:invalid_key_handle`, `:holder_key_mismatch`, `:grant_window_mismatch` and
-      `:signing_failed`: as for `sign_report/3`.
+    * `:invalid_key_handle`, `:holder_key_mismatch`, `:grant_window_mismatch`,
+      `:operation_mismatch`, `:selector_mismatch` and `:signing_failed`: as for
+      `sign_report/3`.
     * `{:producer_error, :invalid}`: the protocol package refused the proof: a target
       URI that is not a canonical literal-loopback HTTP URI, a nonce over the bounds or
       not valid UTF-8, or another value over the bounds.
@@ -637,6 +647,7 @@ defmodule BoundedAuthorityReportAdapter do
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_local_loopback_signing_input(proof, bounds),
          :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
+         :ok <- validate_operation_for_proof(grant, report, bounds),
          {:ok, proof_compact} <-
            sign_and_assemble(
              snapshot,
@@ -1307,6 +1318,25 @@ defmodule BoundedAuthorityReportAdapter do
     else
       false -> {:error, :holder_key_mismatch}
       {:error, :invalid} -> {:error, :invalid_key_handle}
+    end
+  end
+
+  # The grant must name the proof's operation, and the cast arguments must satisfy that
+  # operation's selectors, before custody signs. The verifier repeats both checks.
+  defp validate_operation_for_proof(grant, report, bounds) do
+    case Enum.filter(grant.operations, &(&1.name == report.operation)) do
+      [operation] ->
+        case BoundedAuthorityProtocol.V1.Selector.match_all(
+               operation.selectors,
+               report.cast_arguments,
+               bounds
+             ) do
+          :ok -> :ok
+          {:error, :invalid} -> {:error, :selector_mismatch}
+        end
+
+      _absent ->
+        {:error, :operation_mismatch}
     end
   end
 

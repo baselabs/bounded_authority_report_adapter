@@ -7,7 +7,7 @@ defmodule BoundedAuthorityReportAdapter.DependencyDirectionTest do
   alias Mix.Dep.Lock
 
   @protocol :bounded_authority_protocol
-  @release "~> 1.5"
+  @release "~> 2.0"
   @direct ~w(bounded_authority_protocol telemetry igniter credo dialyxir ex_doc earmark_parser mix_audit sbom)a
 
   # Dependency additions, including transitive additions, update the locked app boundary.
@@ -24,11 +24,11 @@ defmodule BoundedAuthorityReportAdapter.DependencyDirectionTest do
   @authority_family ~r/\bBounded[A-Z][A-Za-z0-9_]*\b/
   @public_namespaces ~w(BoundedAuthorityProtocol BoundedAuthorityReportAdapter)
 
-  test "the protocol requirement starts at 1.5 and stays within major 1" do
+  test "the protocol requirement starts at 2.0 and stays within major 2" do
     assert List.keyfind(Mix.Project.config()[:deps], @protocol, 0) == {@protocol, @release}
     assert release_range?(@release)
 
-    for mutated <- ["~> 1.0", "~> 1.5.0", "== 1.5.0", ">= 1.5.0"] do
+    for mutated <- ["~> 1.5", "~> 2.0.0", "== 2.0.0", ">= 2.0.0"] do
       refute release_range?(mutated)
     end
   end
@@ -74,8 +74,8 @@ defmodule BoundedAuthorityReportAdapter.DependencyDirectionTest do
   end
 
   defp release_range?(requirement) do
-    Version.match?("1.5.0", requirement) and Version.match?("1.6.0", requirement) and
-      not Version.match?("1.4.999", requirement) and not Version.match?("2.0.0", requirement)
+    Version.match?("2.0.0", requirement) and Version.match?("2.1.0", requirement) and
+      not Version.match?("1.999.999", requirement) and not Version.match?("3.0.0", requirement)
   end
 
   defp direct_dependencies?(apps), do: Enum.sort(apps) == Enum.sort(@direct)

@@ -42,7 +42,7 @@ end
 ```
 
 Requires Elixir 1.18, 1.19 or 1.20 on Erlang/OTP 27 through 29. Mix also resolves
-`bounded_authority_protocol` from Hex using `~> 1.5`.
+`bounded_authority_protocol` from Hex using `~> 2.0`.
 
 ## Quick start
 

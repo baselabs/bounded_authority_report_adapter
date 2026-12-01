@@ -453,28 +453,28 @@ end
 submit = fn arguments ->
   sensor_report = %{report | grant_compact: sensor_grant, cast_arguments: arguments}
 
-  {:ok, %{proof: sensor_proof}} =
-    Adapter.sign_report(sensor_report, holder_handle, %{issued_at: now - 5})
-
-  V1.check_envelope(
-    %V1.Credentials{grant: sensor_grant, proof: sensor_proof},
-    %{expected | cast_arguments: arguments}
-  )
+  with {:ok, %{proof: sensor_proof}} <-
+         Adapter.sign_report(sensor_report, holder_handle, %{issued_at: now - 5}) do
+    V1.check_envelope(
+      %V1.Credentials{grant: sensor_grant, proof: sensor_proof},
+      %{expected | cast_arguments: arguments}
+    )
+  end
 end
 
 {:ok, _listed_facts} = submit.(reading_from.("greenhouse-5", "celsius"))
 
-# Unlisted sensor.
-{:error, :invalid} = submit.(reading_from.("greenhouse-9", "celsius"))
+# Unlisted sensor: the signer refuses before custody signs.
+{:error, :selector_mismatch} = submit.(reading_from.("greenhouse-9", "celsius"))
 
 # Other unit.
-{:error, :invalid} = submit.(reading_from.("greenhouse-4", "fahrenheit"))
+{:error, :selector_mismatch} = submit.(reading_from.("greenhouse-4", "fahrenheit"))
 ```
 
 <!-- livebook:{"output":true} -->
 
 ```
-{:error, :invalid}
+{:error, :selector_mismatch}
 ```
 
 ## Clean up

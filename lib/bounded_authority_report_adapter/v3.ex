@@ -198,6 +198,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
           :invalid_report
           | :holder_key_mismatch
           | :grant_window_mismatch
+          | :operation_mismatch
+          | :selector_mismatch
           | :invalid_key_handle
           | :signing_failed
           | {:producer_error, :invalid}
@@ -313,7 +315,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   `BoundedAuthorityProtocol.V3.check_envelope/2`.
 
   Before calling `sign/3`, the adapter compares the grant's holder thumbprint with
-  the resolved public key and checks the proof's issue time against the grant window.
+  the resolved public key, checks the proof's issue time against the grant window, and
+  checks that the grant names the operation and that the arguments satisfy its selectors.
   Issuer trust, verification time and current revocation remain verifier and host checks.
 
   ## Parameters
@@ -332,6 +335,9 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     * `:holder_key_mismatch`: the handle's public key does not match the grant's holder thumbprint.
     * `:grant_window_mismatch`: the proof's issue time is outside the grant's
       validity window, from `nbf` (inclusive) to `exp` (exclusive).
+    * `:operation_mismatch`: the grant does not name the report's operation.
+    * `:selector_mismatch`: the cast arguments do not satisfy the selectors of the
+      grant's operation.
     * `:signing_failed`: `sign/3` failed, returned something other than 64 bytes
       (a DER signature, for example), returned `r` or `s` out of range, or returned a
       signature that does not verify against the public key.
@@ -405,6 +411,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_proof_signing_input(proof, bounds),
          :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
+         :ok <- validate_operation_for_proof(grant, report, bounds),
          {:ok, proof_compact} <-
            sign_and_assemble(snapshot, signing_input, bounds) do
       {:ok, %{grant: report.grant_compact, proof: proof_compact}}
@@ -862,6 +869,21 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     else
       false -> {:error, :holder_key_mismatch}
       {:error, :invalid} -> {:error, :invalid_key_handle}
+    end
+  end
+
+  # The grant must name the proof's operation, and the cast arguments must satisfy that
+  # operation's selectors, before custody signs. The verifier repeats both checks.
+  defp validate_operation_for_proof(grant, report, bounds) do
+    case Enum.filter(grant.operations, &(&1.name == report.operation)) do
+      [operation] ->
+        case V3.Selector.match_all(operation.selectors, report.cast_arguments, bounds) do
+          :ok -> :ok
+          {:error, :invalid} -> {:error, :selector_mismatch}
+        end
+
+      _absent ->
+        {:error, :operation_mismatch}
     end
   end
 

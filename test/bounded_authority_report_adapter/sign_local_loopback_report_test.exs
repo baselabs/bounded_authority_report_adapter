@@ -481,6 +481,8 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
       :invalid_report,
       :holder_key_mismatch,
       :grant_window_mismatch,
+      :operation_mismatch,
+      :selector_mismatch,
       :invalid_key_handle,
       :signing_failed,
       {:producer_error, :invalid}
@@ -495,6 +497,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
         sign(report, {NotAModule, :x}),
         sign(report, {RawKey, TestKeys.issuer_keypair()}),
         sign(report, handle(), %{issued_at: @now - 101}),
+        sign(%{report | operation: "unlisted_operation"}),
         sign(report, {FailingKeyHandle, TestKeys.holder_keypair()}, %{}),
         sign(loopback_report(target_uri: "http://localhost:4000/invoke")),
         sign(loopback_report(grant_compact: "not-a-jws"))

@@ -4,6 +4,8 @@
 
 ### Breaking changes
 
+- Require `bounded_authority_protocol` `~> 2.0`. The library and example app lock
+  protocol 2.0.0 from Hex.
 - Custody implements `key_snapshot/1` and `sign/3`. Every signing path uses one immutable
   key version and checks its allowed purpose against the exact wire bytes. See the
   [custodian migration](docs/guides/upgrading.md#upgrading-to-version-2).
@@ -15,6 +17,10 @@
 
 - Refuse to sign report proofs when the holder key differs from the grant or the
   proof's issue time is outside the grant window. These checks run before custody signs.
+- Refuse to sign report proofs when the grant does not name the operation
+  (`:operation_mismatch`) or the arguments do not satisfy its selectors
+  (`:selector_mismatch`), using the protocol's `Selector.match_all/3`. These checks also
+  run before custody signs.
 - Consume a loopback challenge only after the receiver verifies the credential and
   binds the holder to the expected identity. Concurrent valid submissions can use
   the challenge only once.

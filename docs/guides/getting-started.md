@@ -147,8 +147,9 @@ report = %{
 
 Use the holder key named in the grant. The proof's issue time must be at or after
 the grant's `nbf` and before its `exp`. The default issue time is the current Unix
-time. The signer returns `:holder_key_mismatch` or `:grant_window_mismatch` before
-calling custody to sign.
+time. The grant must name the operation, and the arguments must satisfy its selectors.
+The signer returns `:holder_key_mismatch`, `:grant_window_mismatch`,
+`:operation_mismatch` or `:selector_mismatch` before calling custody to sign.
 
 
 The grant comes back unchanged; the proof is new. The adapter verified the proof's

@@ -9,7 +9,9 @@ Requires: nothing beyond this package.
 A grant names operations, and each operation can narrow the arguments it allows with
 selectors over the request's `cast_arguments`. The issuer signs them;
 `BoundedAuthorityProtocol.V1.check_envelope/2` (or `BoundedAuthorityProtocol.V3.check_envelope/2`)
-enforces them at the verifier; the holder cannot widen them.
+enforces them at the verifier; the holder cannot widen them. The adapter also refuses to
+sign a proof for arguments outside them, with `{:error, :selector_mismatch}`, before
+calling custody. The verifier's check still decides.
 
 | Selector | Contract-major 1 (`BoundedAuthorityReportAdapter`) | Contract-major 3 (`.V3`) |
 |---|---|---|
@@ -63,44 +65,45 @@ reserve_stock = %V1.Operation{
   )
 
 # The holder signs a proof for each request body; the verifier checks it against the grant.
+# The signer refuses a body outside the operation's selectors before custody signs.
 reserve = fn surface, verifier, grant, holder, trusted_issuer, raw_body ->
   {:ok, cast_arguments} = V1.Json.decode(raw_body)
   invocation_id = "4b0a6c2e-1f3d-4e5a-9b7c-8d6e5f4a3b2c"
   nonce = "nonce-#{System.unique_integer([:positive])}"
 
-  {:ok, %{proof: proof}} =
-    surface.sign_report(
-      %{
-        grant_compact: grant,
-        operation: "reserve_stock",
+  with {:ok, %{proof: proof}} <-
+         surface.sign_report(
+           %{
+             grant_compact: grant,
+             operation: "reserve_stock",
+             method: "POST",
+             target_uri: "https://inventory.example/reservations",
+             invocation_id: invocation_id,
+             cast_arguments: cast_arguments,
+             nonce: nonce
+           },
+           holder,
+           issued_at: now
+         ) do
+    verifier.check_envelope(
+      %V1.Credentials{grant: grant, proof: proof},
+      %V1.ExpectedRequest{
+        trusted_issuer: trusted_issuer,
+        issuer: "https://issuer.example",
+        audience: "https://inventory.example",
         method: "POST",
         target_uri: "https://inventory.example/reservations",
         invocation_id: invocation_id,
+        operation: "reserve_stock",
         cast_arguments: cast_arguments,
-        nonce: nonce
-      },
-      holder,
-      issued_at: now
+        evaluation_time: now,
+        clock_skew: 60,
+        proof_max_age: 300,
+        nonce: {:required, nonce},
+        bounds: V1.Bounds.maximum()
+      }
     )
-
-  verifier.check_envelope(
-    %V1.Credentials{grant: grant, proof: proof},
-    %V1.ExpectedRequest{
-      trusted_issuer: trusted_issuer,
-      issuer: "https://issuer.example",
-      audience: "https://inventory.example",
-      method: "POST",
-      target_uri: "https://inventory.example/reservations",
-      invocation_id: invocation_id,
-      operation: "reserve_stock",
-      cast_arguments: cast_arguments,
-      evaluation_time: now,
-      clock_skew: 60,
-      proof_max_age: 300,
-      nonce: {:required, nonce},
-      bounds: V1.Bounds.maximum()
-    }
-  )
+  end
 end
 
 trusted = %V1.TrustedIssuer{key_id: "issuer-key-1", public_key: issuer_public_key}
@@ -111,7 +114,7 @@ reserve_v1 = &reserve.(BoundedAuthorityReportAdapter, V1, stock_grant, holder, t
   reserve_v1.(~s({"warehouse":"south","unit":"box","quantity":12})),
   reserve_v1.(~s({"warehouse":"north","unit":"pallet","quantity":12}))
 }
-#=> {true, {:error, :invalid}, {:error, :invalid}}
+#=> {true, {:error, :selector_mismatch}, {:error, :selector_mismatch}}
 ```
 
 Contract-major 3 adds inclusive ranges. Use the same development-only P-256 handle as
@@ -208,7 +211,7 @@ reserve_v3 =
   reserve_v3.(~s({"warehouse":"north","quantity":51})),
   reserve_v3.(~s({"warehouse":"north","quantity":0}))
 }
-#=> {true, {:error, :invalid}, {:error, :invalid}}
+#=> {true, {:error, :selector_mismatch}, {:error, :selector_mismatch}}
 ```
 
 ## An attested issuer role

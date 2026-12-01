@@ -25,6 +25,8 @@ defmodule MyApp.Signing do
       {:error, :invalid_report} -> {:error, :bad_request}
       {:error, :holder_key_mismatch} -> {:error, :bad_request}
       {:error, :grant_window_mismatch} -> {:error, :bad_request}
+      {:error, :operation_mismatch} -> {:error, :bad_request}
+      {:error, :selector_mismatch} -> {:error, :bad_request}
       {:error, {:producer_error, :invalid}} -> {:error, :bad_request}
       # Custody is wrong or down: fail this call; the telemetry handler raises the alarm.
       {:error, :invalid_key_handle} -> {:error, :signing_unavailable}

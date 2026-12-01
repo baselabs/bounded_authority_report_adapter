@@ -53,6 +53,49 @@ defmodule BoundedAuthorityReportAdapter.ReportPreflightTest do
         end
       end
 
+      test "refuses an operation the grant does not name before custody signs" do
+        {report, holder, _other_holder, signed?} =
+          fixture(@signer, @entry_point, @operation_module)
+
+        assert {:error, :operation_mismatch} =
+                 apply(@signer, @entry_point, [
+                   %{report | operation: "write"},
+                   holder,
+                   %{issued_at: @not_before}
+                 ])
+
+        refute signed?.()
+      end
+
+      test "refuses arguments outside the operation's selectors before custody signs" do
+        selectors = [{:equals, ["region"], {:string, "us-east"}}]
+
+        {report, holder, _other_holder, signed?} =
+          fixture(@signer, @entry_point, @operation_module, selectors)
+
+        for arguments <- [{:object, []}, {:object, [{"region", {:string, "eu-west"}}]}] do
+          assert {:error, :selector_mismatch} =
+                   apply(@signer, @entry_point, [
+                     %{report | cast_arguments: arguments},
+                     holder,
+                     %{issued_at: @not_before}
+                   ])
+
+          refute signed?.()
+        end
+
+        within = {:object, [{"region", {:string, "us-east"}}]}
+
+        assert {:ok, %{proof: _}} =
+                 apply(@signer, @entry_point, [
+                   %{report | cast_arguments: within},
+                   holder,
+                   %{issued_at: @not_before}
+                 ])
+
+        assert signed?.()
+      end
+
       test "signs at the opening of the grant window and just before it closes" do
         {report, holder, _other_holder, signed?} =
           fixture(@signer, @entry_point, @operation_module)
@@ -67,7 +110,7 @@ defmodule BoundedAuthorityReportAdapter.ReportPreflightTest do
     end
   end
 
-  defp fixture(signer, entry_point, operation_module) do
+  defp fixture(signer, entry_point, operation_module, selectors \\ [:all]) do
     {issuer, holder, other_holder, signed?} = handles(signer)
     {_holder_module, holder_keypair} = holder
     {:ok, thumbprint} = Adapter.public_key_thumbprint(elem(holder_keypair, 0))
@@ -82,7 +125,7 @@ defmodule BoundedAuthorityReportAdapter.ReportPreflightTest do
                  not_before: @not_before,
                  expires_at: @expires_at,
                  holder_thumbprint: thumbprint,
-                 operations: [struct!(operation_module, name: "read", selectors: [:all])]
+                 operations: [struct!(operation_module, name: "read", selectors: selectors)]
                },
                issuer
              )

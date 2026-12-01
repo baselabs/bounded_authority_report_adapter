@@ -7,8 +7,14 @@ CHANGELOG; this page covers THIS library's releases.
 
 Report signing returns `:holder_key_mismatch` when the handle's key differs from the
 grant's holder and `:grant_window_mismatch` when the proof's issue time is outside
-`[nbf, exp)`. Handle both errors as invalid input. For offline signing, set
+`[nbf, exp)`. It returns `:operation_mismatch` when the grant does not name the report's
+operation and `:selector_mismatch` when the arguments do not satisfy that operation's
+selectors. Handle all four errors as invalid input. For offline signing, set
 `:issued_at` to the intended issue time and use a grant valid at that time.
+
+The adapter requires `bounded_authority_protocol` `~> 2.0`. If your app also declares
+the protocol directly, set that requirement to `~> 2.0` and read the protocol's 2.0.0
+migration notes for the content assertion succession change.
 
 Set the adapter dependency to `~> 2.0` and update the lock. Migrate each custodian module
 before enabling the new package.

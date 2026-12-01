@@ -158,6 +158,8 @@ defmodule BoundedAuthorityReportAdapter.Telemetry do
   defp classify({:error, :invalid_report}), do: :invalid_input
   defp classify({:error, :holder_key_mismatch}), do: :invalid_input
   defp classify({:error, :grant_window_mismatch}), do: :invalid_input
+  defp classify({:error, :operation_mismatch}), do: :invalid_input
+  defp classify({:error, :selector_mismatch}), do: :invalid_input
   defp classify({:error, :invalid_anchor}), do: :invalid_input
   defp classify({:error, :invalid_grant}), do: :invalid_input
   defp classify({:error, :invalid_transition}), do: :invalid_input
