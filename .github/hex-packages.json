@@ -54,7 +54,7 @@
       "bounded_authority_protocol": {
         "app": "bounded_authority_protocol",
         "optional": false,
-        "requirement": "~> 1.5",
+        "requirement": "~> 2.0",
         "repository": "hexpm"
       },
       "igniter": {
