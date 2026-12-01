@@ -33,7 +33,8 @@ defmodule BoundedAuthorityReportAdapter.PublicationConfigurationTest do
 
     for {name, job} <- jobs do
       assert job["if"] == upload["if"]
-      refute Map.has_key?(job, "env")
+      # The only job env allowed is the Mix build-lock switch; no secret or other value.
+      assert Map.get(job, "env", %{}) in [%{}, %{"MIX_OS_CONCURRENCY_LOCK" => "0"}]
 
       if name != "upload" do
         refute Map.has_key?(job, "environment")
