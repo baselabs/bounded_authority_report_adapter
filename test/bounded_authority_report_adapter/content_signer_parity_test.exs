@@ -132,10 +132,12 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
 
   test "ES256 signs exact corpus JWS input, pins one version and emits low-S", %{es256: pid} do
     vector = fixture(@es256_root, "profile.json")["signing"]
-    input = assertion_input(vector["payload"])
+    claims = assertion_input(vector["payload"])
+    record_bytes = raw(approval_vector("es256-verified")["record"])
+    assert {:ok, record} = Approval.decode_record(record_bytes)
 
-    assert {:ok, %{content_assertion: compact}} =
-             Adapter.V3.sign_content_assertion(input, handle(pid))
+    assert {:ok, %{record: ^record_bytes, content_assertion: compact}} =
+             Adapter.V3.sign_action_approval(approval_input(record), handle(pid))
 
     [protected, payload, signature] = String.split(compact, ".")
     assert protected == vector["expected"]["protected_segment"]
@@ -147,8 +149,8 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
     assert <<r::256, s::256>> = raw(signature)
     assert r > 0 and r < @order
     assert s > 0 and s <= div(@order, 2)
-    assert {:ok, _} = ES256.verify_assertion(compact, expected(:es256, input, pid))
-    assert_independent(compact, :es256, key(pid), input)
+    assert {:ok, _} = ES256.verify_assertion(compact, expected(:es256, claims, pid))
+    assert_independent(compact, :es256, key(pid), claims)
   end
 
   test "ordinary content signers refuse the action approval profile before custody", context do
@@ -260,17 +262,19 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
   end
 
   test "signature mutants cannot escape assembly and captured-key verification", %{es256: pid} do
-    input = fixture(@es256_root, "profile.json")["signing"]["payload"] |> assertion_input()
+    record_bytes = raw(approval_vector("es256-verified")["record"])
+    assert {:ok, record} = Approval.decode_record(record_bytes)
+    input = approval_input(record)
 
-    assert {:ok, %{content_assertion: compact}} =
-             Adapter.V3.sign_content_assertion(input, handle(pid))
+    assert {:ok, %{record: ^record_bytes, content_assertion: compact}} =
+             Adapter.V3.sign_action_approval(input, handle(pid))
 
-    assert_independent(compact, :es256, key(pid), input)
+    assert_independent(compact, :es256, key(pid), approval_claims(input, record_bytes))
 
     for mode <- [:wrong_key, :double_hash, :der, :failure, :raise, :throw, :exit] do
       Agent.update(pid, &%{&1 | mode: mode})
 
-      assert {:error, :signing_failed} = Adapter.V3.sign_content_assertion(input, handle(pid)),
+      assert {:error, :signing_failed} = Adapter.V3.sign_action_approval(input, handle(pid)),
              inspect(mode)
     end
 
@@ -278,7 +282,7 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
         vector["id"] in ~w(assembly-r-zero assembly-s-zero assembly-r-order assembly-s-order) do
       Agent.update(pid, &%{&1 | mode: {:raw, raw(vector["signature"])}})
 
-      assert {:error, :signing_failed} = Adapter.V3.sign_content_assertion(input, handle(pid)),
+      assert {:error, :signing_failed} = Adapter.V3.sign_action_approval(input, handle(pid)),
              vector["id"]
     end
   end

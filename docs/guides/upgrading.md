@@ -3,7 +3,7 @@
 Per-version notes, newest first. For the protocol package's own release notes, see its
 CHANGELOG; this page covers THIS library's releases.
 
-## 2.0
+## Upgrading to version 2
 
 Report signing returns `:holder_key_mismatch` when the handle's key differs from the
 grant's holder and `:grant_window_mismatch` when the proof's issue time is outside
@@ -362,13 +362,12 @@ requires a major version:
   internal from 1.0 on: attach a handler to the events instead. Hiding them is surface
   minimization, not a security boundary; any code can call `:telemetry.execute/3` with
   these event names.
-- The doctor's pure preflight: `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/3`,
-  `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/4` and
-  `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.shape_report/3`. Frozen: both `check`
-  functions return a map with exactly the keys
-  `:fatals` and `:advisories`, each a list of strings. `shape_report/3` returns a string
-  for a valid key of the requested shape and `nil` otherwise. Match on the finding
-  classification. Use the 2.0 migration above for the new live probe. The
+- The doctor's preflight helpers. Both forms of
+  `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/4` return a map with exactly two
+  keys, `:fatals` and `:advisories`, each a list of strings. The three-argument form
+  accepts either key suite. `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.shape_report/3`
+  returns a string for a valid key of the requested shape and `nil` otherwise. Match on
+  the finding classification. Use the 2.0 migration above for the new live probe. The
   `mix bounded_authority_report_adapter.doctor` task's flags (`--handle`, `--ref`,
   `--live`, `--major`) and its exit status (non-zero when a fatal finding exists or an
   argument is invalid, zero otherwise) are frozen too.

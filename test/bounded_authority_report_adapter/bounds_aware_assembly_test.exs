@@ -21,15 +21,17 @@ defmodule BoundedAuthorityReportAdapter.BoundsAwareAssemblyTest do
   test "the shared tail and every caller carry one bounds binding into their assembler" do
     source = File.read!("lib/bounded_authority_report_adapter.ex")
 
-    # All FIVE signing paths route through the parameterized tail, each binding
-    # the SAME `bounds` used at produce time into the assembler it selects.
-    shared_tail_and_calls =
-      Regex.scan(
-        ~r/sign_and_assemble\(\s*key_handle,\s*signing_input,\s*(?:holder_public_key|public_key|current_public_key),\s*bounds,\s*&(?:assemble_standard_compact|LocalLoopbackHttp\.assemble_compact)\/3\s*\)/,
-        source
-      )
+    # Each caller passes the snapshot and the producer's bounds into the shared tail.
+    tail_call = ~r/sign_and_assemble\(\s*snapshot,\s*signing_input,\s*bounds,\s*&([\w.]+)\/3\s*\)/
+    assemblers = for [_, assembler] <- Regex.scan(tail_call, source), do: assembler
 
-    assert length(shared_tail_and_calls) == 5
+    assert Enum.frequencies(assemblers) == %{
+             "assemble_standard_compact" => 4,
+             "LocalLoopbackHttp.assemble_compact" => 1
+           }
+
+    assert source =~ "defp sign_and_assemble(snapshot, signing_input, bounds, assembler)"
+    assert source =~ "assembler.(signing_input, signature, bounds)"
 
     # The standard wrapper binds that same bounds into BAP's standard assembler...
     assert source =~

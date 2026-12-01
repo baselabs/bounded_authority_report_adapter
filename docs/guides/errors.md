@@ -144,15 +144,15 @@ return `{:ok, map}` or a closed signing error.
 
 | Function | Result |
 |---|---|
-| `BoundedAuthorityReportAdapter.Custody.purpose/1` | `{:ok, purpose}` or `{:error, :unclassified}` |
-| `BoundedAuthorityReportAdapter.Custody.diagnostic_probe/0` | Fixed binary |
+| `BoundedAuthorityReportAdapter.Custody.purpose/1` | `{:ok, purpose()} \| {:error, :unclassified}` |
+| `BoundedAuthorityReportAdapter.Custody.diagnostic_probe/0` | `binary()` |
 | `BoundedAuthorityReportAdapter.Telemetry.objects/0` | `[atom()]` |
 | `BoundedAuthorityReportAdapter.Telemetry.classes/0` | `[atom()]` |
-| `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/3` | `%{fatals: [String.t()], advisories: [String.t()]}` |
 | `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/4` | `%{fatals: [String.t()], advisories: [String.t()]}` |
 | `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.shape_report/3` | `String.t() \| nil` |
 
-The telemetry helpers return the documented atom lists without an error result.
+The custody classifier returns the purpose or `:unclassified`. The diagnostic probe
+helper returns a fixed binary. The telemetry helpers return the documented atom lists.
 The doctor's `check/3` and `check/4` always return both finding lists for their documented
 arguments; an empty `:fatals` list means no fatal finding. `check/3` accepts either key
 suite; `check/4` can require major 1 or 3. Handle callback failures become findings, not

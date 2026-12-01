@@ -683,10 +683,13 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
   Uses the input, options and error contract of `BoundedAuthorityReportAdapter.sign_action_approval/3`,
   with a P-256 signing reference from `c:BoundedAuthorityReportAdapter.key_snapshot/1`.
+  The version must allow `:action_approval`.
   Verify the returned bytes with `BoundedAuthorityProtocol.ActionApproval.V1.verify_es256/3`.
 
   ```elixir
   alias BoundedAuthorityProtocol.ActionApproval.V1, as: Approval
+
+  approver = {MyApp.DevP256Key, {:reviewer, "ec-reviewer-key-1"}}
 
   record = %Approval.Record{
     request_id: "catalog-update-1",
@@ -701,7 +704,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     BoundedAuthorityReportAdapter.V3.sign_action_approval(
       %{record: record, jti: "approval-1", iss: "editor-1", aud: "catalog-service",
         iat: now, nbf: now, exp: now + 60},
-      ec_holder
+      approver
     )
 
   {:ok, ^record} = Approval.decode_record(record_bytes)

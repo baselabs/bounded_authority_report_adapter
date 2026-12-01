@@ -6,7 +6,7 @@
 
 - Custody implements `key_snapshot/1` and `sign/3`. Every signing path uses one immutable
   key version and checks its allowed purpose against the exact wire bytes. See the
-  [custodian migration](docs/guides/upgrading.md#2-0).
+  [custodian migration](docs/guides/upgrading.md#upgrading-to-version-2).
 - `bap-action-approval/1` is produced only by `sign_action_approval/3` on either suite.
 - The doctor's live check signs only with `:diagnostic_probe` and checks refusal under
   a real signing purpose. Failed checks produce fatal findings.

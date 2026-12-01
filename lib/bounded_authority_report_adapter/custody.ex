@@ -11,6 +11,7 @@ defmodule BoundedAuthorityReportAdapter.Custody do
   alias BoundedAuthorityProtocol.V1.Json
   alias BoundedAuthorityProtocol.V3.EcJwk
 
+  @typedoc "A signing purpose that custody may allow for a key version."
   @type purpose ::
           :holder_proof
           | :loopback_proof
@@ -102,6 +103,7 @@ defmodule BoundedAuthorityReportAdapter.Custody do
   @doc false
   def action_approval_profile, do: @approval_profile
 
+  @typedoc "Key identity, allowed and requested purposes, and immutable signing reference."
   @type snapshot :: %{
           module: module(),
           key_id: binary(),

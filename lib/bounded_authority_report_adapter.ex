@@ -1151,7 +1151,8 @@ defmodule BoundedAuthorityReportAdapter do
   `BoundedAuthorityProtocol.ActionApproval.V1.verify_eddsa/3`.
 
   The handle supplies one immutable signing reference and a torsion-free Ed25519 public key
-  through `c:key_snapshot/1`. Pass `:bounds` and `:record_bounds` to tighten ceilings.
+  through `c:key_snapshot/1`. The version must allow `:action_approval`.
+  Pass `:bounds` and `:record_bounds` to tighten ceilings.
   Resources must already be in strict UTF-8 byte order unless `canonicalize_resources: true`
   explicitly requests sorting and deduplication. The default options are empty.
 
@@ -1162,6 +1163,8 @@ defmodule BoundedAuthorityReportAdapter do
 
   ```elixir
   alias BoundedAuthorityProtocol.ActionApproval.V1, as: Approval
+
+  approver = {MyApp.DevKey, {:reviewer, "reviewer-key-1"}}
 
   record = %Approval.Record{
     request_id: "catalog-update-1",
@@ -1176,7 +1179,7 @@ defmodule BoundedAuthorityReportAdapter do
     BoundedAuthorityReportAdapter.sign_action_approval(
       %{record: record, jti: "approval-1", iss: "editor-1", aud: "catalog-service",
         iat: now, nbf: now, exp: now + 60},
-      holder
+      approver
     )
 
   {:ok, ^record} = Approval.decode_record(record_bytes)

@@ -101,7 +101,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   # --- the defenses are real (RED-capable) ------------------------------------
 
   describe "wrong-key + atomic-snapshot drift (the verify_signature guard)" do
-    # MUTATION PROOF: remove the verify_signature guard in sign_and_assemble/3 and these
+    # MUTATION PROOF: remove the verify_signature guard in sign_and_assemble/4 and these
     # two tests go RED: the wrong-key signature would assemble as {:ok, _} instead of
     # {:error, :signing_failed}.
 
