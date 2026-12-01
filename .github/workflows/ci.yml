@@ -153,6 +153,9 @@ jobs:
       matrix: ${{ fromJSON(needs.toolchain.outputs.beam_matrix) }}
 
     env:
+      # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
+      # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
+      MIX_OS_CONCURRENCY_LOCK: "0"
       MIX_ENV: test
 
     defaults:
@@ -209,6 +212,11 @@ jobs:
   livebooks-local:
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # run 44373025522
+    env:
+      # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
+      # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
+      MIX_OS_CONCURRENCY_LOCK: "0"
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,6 +237,11 @@ jobs:
     needs: [gate, example, livebooks-local]
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # No green run yet for this job.
+    env:
+      # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
+      # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
+      MIX_OS_CONCURRENCY_LOCK: "0"
+
     steps:
       # Both Mix projects must resolve the same Hex release; a mismatch fails qualification.
       - name: Require both projects to resolve the same Hex protocol release
@@ -273,6 +286,11 @@ jobs:
     outputs:
       version: ${{ steps.archive.outputs.version }}
     # This job runs project code with read-only permissions and no signing identity.
+    env:
+      # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
+      # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
+      MIX_OS_CONCURRENCY_LOCK: "0"
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

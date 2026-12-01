@@ -46,6 +46,18 @@ defmodule BoundedAuthorityReportAdapter.CiAdvisoryParityTest do
     {"release reproducibility", "mix run --no-start scripts/check_reproducible.exs"}
   ]
 
+  test "each Mix build lock override has its removal condition" do
+    removal =
+      "# Remove when the Elixir pin moves to the first stable release carrying " <>
+        "elixir-lang/elixir d3f4cc8."
+
+    for path <- workflows(),
+        [_, comment] <- Regex.scan(~r/^(.*)\n[ \t]+MIX_OS_CONCURRENCY_LOCK:/m, File.read!(path)) do
+      assert String.trim(comment) == removal,
+             "#{path} must put the removal condition immediately above MIX_OS_CONCURRENCY_LOCK"
+    end
+  end
+
   test "release checks use the identity of the downloaded dependency in both projects" do
     jobs = YamlElixir.read_from_file!(".github/workflows/ci.yml")["jobs"]
 

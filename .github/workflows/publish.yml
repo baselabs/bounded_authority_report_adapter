@@ -128,6 +128,11 @@ jobs:
       qualification-sha256: ${{ steps.upload.outputs.qualification-sha256 }}
       package-sha256: ${{ steps.upload.outputs.package-sha256 }}
       version: ${{ steps.upload.outputs.version }}
+    env:
+      # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
+      # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
+      MIX_OS_CONCURRENCY_LOCK: "0"
+
     steps:
       - name: Require a default-branch dispatch and a full release commit
         env:
@@ -186,6 +191,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+    env:
+      # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
+      # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
+      MIX_OS_CONCURRENCY_LOCK: "0"
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -271,6 +281,11 @@ jobs:
     if: contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # 5-minute floor; green 1.0 min, run 44619032017.
+    env:
+      # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
+      # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
+      MIX_OS_CONCURRENCY_LOCK: "0"
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
