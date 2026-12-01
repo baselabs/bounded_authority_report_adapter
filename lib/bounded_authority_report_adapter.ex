@@ -1541,7 +1541,8 @@ defmodule BoundedAuthorityReportAdapter do
 
   # The transition's content is validated for presence + shape HERE (clean :invalid_transition
   # on a missing/malformed field; next_public_key is pre-checked for 32 bytes: the
-  # adapter pre-checks PUBLIC KEYS for 32 bytes, before calling the producer; digests like grant's holder_thumbprint defer to BAP). BAP's
+  # adapter pre-checks PUBLIC KEYS for 32 bytes, before calling the producer; digests like
+  # grant's holder_thumbprint defer to BAP). BAP's
   # producer validates SEMANTICS: identifier grammar, time bounds, and distinct_fingerprints
   # (a self-transition where next_public_key == current_public_key surfaces here as
   # {:producer_error, :invalid}). current_{key_id, public_key} come from the handle's atomic
