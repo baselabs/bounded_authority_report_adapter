@@ -110,6 +110,7 @@ defmodule BoundedAuthorityReportAdapter do
   alias BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1, as: LocalLoopbackHttp
   alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestationV1
   alias BoundedAuthorityProtocol.V1.Json
+  alias BoundedAuthorityProtocol.V1.Selector
   alias BoundedAuthorityReportAdapter.ContentSigner
   alias BoundedAuthorityReportAdapter.Custody
   alias BoundedAuthorityReportAdapter.Options
@@ -1326,11 +1327,7 @@ defmodule BoundedAuthorityReportAdapter do
   defp validate_operation_for_proof(grant, report, bounds) do
     case Enum.filter(grant.operations, &(&1.name == report.operation)) do
       [operation] ->
-        case BoundedAuthorityProtocol.V1.Selector.match_all(
-               operation.selectors,
-               report.cast_arguments,
-               bounds
-             ) do
+        case Selector.match_all(operation.selectors, report.cast_arguments, bounds) do
           :ok -> :ok
           {:error, :invalid} -> {:error, :selector_mismatch}
         end
