@@ -45,7 +45,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
       TestKeys.issuer_signed_grant_compact(thumb,
         issued_at: @now - 100,
         not_before: @now - 100,
-        expires_at: @now + 3600
+        expires_at: System.system_time(:second) + 3600
       )
 
     %{
@@ -479,6 +479,8 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
   describe "the closed error contract (value-free)" do
     @closed_errors [
       :invalid_report,
+      :holder_key_mismatch,
+      :grant_window_mismatch,
       :invalid_key_handle,
       :signing_failed,
       {:producer_error, :invalid}
@@ -491,6 +493,8 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
         sign(:not_a_report),
         sign(%{report | nonce: nil}),
         sign(report, {NotAModule, :x}),
+        sign(report, {RawKey, TestKeys.issuer_keypair()}),
+        sign(report, handle(), %{issued_at: @now - 101}),
         sign(report, {FailingKeyHandle, TestKeys.holder_keypair()}, %{}),
         sign(loopback_report(target_uri: "http://localhost:4000/invoke")),
         sign(loopback_report(grant_compact: "not-a-jws"))

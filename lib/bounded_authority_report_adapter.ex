@@ -246,6 +246,8 @@ defmodule BoundedAuthorityReportAdapter do
   Closed holder-proof error union. `:invalid_report` means malformed report fields,
   a mismatched grant major, an invalid nonce shape or invalid options.
   `:invalid_key_handle` means a missing, failed or malformed key callback/identity.
+  `:holder_key_mismatch` and `:grant_window_mismatch` mean the grant names a different
+  holder key or the proof's issue time is outside the grant window.
   `:signing_failed` means a failed signing callback, a non-64-byte signature or failure
   of the wrong-key signature self-check. `{:producer_error, :invalid}` means a protocol
   producer or assembler refused a canonical value or resource limit. These errors carry
@@ -253,6 +255,8 @@ defmodule BoundedAuthorityReportAdapter do
   """
   @type sign_error ::
           :invalid_report
+          | :holder_key_mismatch
+          | :grant_window_mismatch
           | :invalid_key_handle
           | :signing_failed
           | {:producer_error, :invalid}
@@ -451,6 +455,10 @@ defmodule BoundedAuthorityReportAdapter do
   request method, target URI, invocation id, operation, arguments (by digest) and nonce.
   A verifier checks the pair with `BoundedAuthorityProtocol.V1.check_envelope/2`.
 
+  Before calling `sign/2`, the adapter compares the grant's holder thumbprint with
+  the resolved public key and checks the proof's issue time against the grant window.
+  Issuer trust, verification time and current revocation remain verifier and host checks.
+
   ## Parameters
 
     * `report`: a map with:
@@ -481,6 +489,9 @@ defmodule BoundedAuthorityReportAdapter do
       in the module documentation).
     * `:invalid_key_handle`: the handle is not a `{module, term}` pair, or `public_key/1`
       failed or returned something other than an acceptable 32-byte Ed25519 key.
+    * `:holder_key_mismatch`: the handle's public key does not match the grant's holder thumbprint.
+    * `:grant_window_mismatch`: the proof's issue time is outside the grant's
+      validity window, from `nbf` (inclusive) to `exp` (exclusive).
     * `:signing_failed`: `sign/2` failed, returned something other than
       `{:ok, <<_::512>>}`, or returned a signature that does not verify against the
       handle's public key.
@@ -524,10 +535,11 @@ defmodule BoundedAuthorityReportAdapter do
     issued_at = Map.get(opts, :issued_at, System.system_time(:second))
     proof_id = Map.get(opts, :proof_id) || generate_uuid()
 
-    with {:ok, report} <- validate_report(report),
+    with {:ok, report, grant} <- validate_report(report),
          {:ok, holder_public_key} <- resolve_public_key(key_handle),
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_proof_signing_input(proof, bounds),
+         :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
          {:ok, proof_compact} <-
            sign_and_assemble(
              key_handle,
@@ -576,7 +588,8 @@ defmodule BoundedAuthorityReportAdapter do
 
     * `:invalid_report`: as for `sign_report/3`, or the nonce is missing, empty or not a
       string.
-    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `:invalid_key_handle`, `:holder_key_mismatch`, `:grant_window_mismatch` and
+      `:signing_failed`: as for `sign_report/3`.
     * `{:producer_error, :invalid}`: the protocol package refused the proof: a target
       URI that is not a canonical literal-loopback HTTP URI, a nonce over the bounds or
       not valid UTF-8, or another value over the bounds.
@@ -633,10 +646,11 @@ defmodule BoundedAuthorityReportAdapter do
     issued_at = Map.get(opts, :issued_at, System.system_time(:second))
     proof_id = Map.get(opts, :proof_id) || generate_uuid()
 
-    with {:ok, report} <- validate_local_loopback_report(report),
+    with {:ok, report, grant} <- validate_local_loopback_report(report),
          {:ok, holder_public_key} <- resolve_public_key(key_handle),
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_local_loopback_signing_input(proof, bounds),
+         :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
          {:ok, proof_compact} <-
            sign_and_assemble(
              key_handle,
@@ -1327,9 +1341,21 @@ defmodule BoundedAuthorityReportAdapter do
 
   defp verify_signature(_message, _signature, _public_key), do: {:error, :signing_failed}
 
+  defp validate_grant_for_proof(grant, public_key, issued_at) do
+    with {:ok, thumbprint} <- public_key_thumbprint(public_key),
+         true <- thumbprint == grant.holder_thumbprint do
+      if grant.not_before <= issued_at and issued_at < grant.expires_at,
+        do: :ok,
+        else: {:error, :grant_window_mismatch}
+    else
+      false -> {:error, :holder_key_mismatch}
+      {:error, :invalid} -> {:error, :invalid_key_handle}
+    end
+  end
+
   defp validate_report(report) when is_map(report) do
     with {:ok, grant_compact} <- required_binary(report, :grant_compact),
-         :ok <- matching_grant_major(grant_compact),
+         {:ok, grant} <- decode_report_grant(grant_compact),
          {:ok, operation} <- required_binary(report, :operation),
          {:ok, method} <- required_binary(report, :method),
          {:ok, target_uri} <- required_binary(report, :target_uri),
@@ -1347,26 +1373,15 @@ defmodule BoundedAuthorityReportAdapter do
          invocation_id: invocation_id,
          cast_arguments: cast_arguments,
          nonce: nonce
-       }}
+       }, grant}
     end
   end
 
   defp validate_report(_report), do: {:error, :invalid_report}
 
-  # The mixed-major fail-fast, v1 direction: a v1
-  # proof pairs with a v1 grant, and BAP's proof producer only hashes
-  # grant_compact: without this gate a v2 or v3 grant would pass through
-  # into an envelope no verifier accepts. The gate is the major's own
-  # bounded DECODER, not the header walk: v1 and v2 grants share the EdDSA
-  # header, so the major is only distinguishable in the payload's `v` claim,
-  # which the closed v1 decode rejects on mismatch. Anything but a v1 grant
-  # fails HERE as :invalid_report, per
-  # this repo's fail-fast principle. This is the ONE deliberate behavior
-  # change on the major-1 surface (previously such an envelope failed
-  # downstream at check_envelope/2).
-  defp matching_grant_major(grant_compact) do
+  defp decode_report_grant(grant_compact) do
     case BoundedAuthorityProtocol.V1.decode_grant(grant_compact, %{}) do
-      {:ok, _decoded_grant} -> :ok
+      {:ok, grant} -> {:ok, grant}
       {:error, :invalid} -> {:error, :invalid_report}
     end
   end
@@ -1377,9 +1392,9 @@ defmodule BoundedAuthorityReportAdapter do
   # as optional; the loopback profile's replay defense assumes it). Presence +
   # shape here; profile semantics + bounds stay BAP's at produce time.
   defp validate_local_loopback_report(report) when is_map(report) do
-    with {:ok, report} <- validate_report(report),
+    with {:ok, report, grant} <- validate_report(report),
          :ok <- require_non_empty_nonce(report.nonce) do
-      {:ok, report}
+      {:ok, report, grant}
     end
   end
 

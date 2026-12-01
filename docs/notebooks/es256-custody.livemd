@@ -486,15 +486,12 @@ true = low_s?.(signature_of.(ec_proof))
 ```elixir
 ec_stranger_handle = {Demo.P256Handle, p256_key.("stranger-ec-key-1", :holder)}
 
-{:ok, %{proof: ec_stranger_proof}} =
+{:error, :holder_key_mismatch} =
   Adapter.V3.sign_report(ec_report, ec_stranger_handle, %{issued_at: now - 5})
 
 # Tampered proof.
 {:error, :invalid} =
   V3.check_envelope(%{ec_credentials | proof: flip_one_byte.(ec_proof)}, ec_expected)
-
-# Stranger holder key.
-{:error, :invalid} = V3.check_envelope(%{ec_credentials | proof: ec_stranger_proof}, ec_expected)
 
 # Wrong audience.
 {:error, :invalid} =

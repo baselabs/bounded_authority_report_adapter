@@ -199,6 +199,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   """
   @type sign_error ::
           :invalid_report
+          | :holder_key_mismatch
+          | :grant_window_mismatch
           | :invalid_key_handle
           | :signing_failed
           | {:producer_error, :invalid}
@@ -313,6 +315,10 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   through unchanged. A verifier checks the pair with
   `BoundedAuthorityProtocol.V3.check_envelope/2`.
 
+  Before calling `sign/2`, the adapter compares the grant's holder thumbprint with
+  the resolved public key and checks the proof's issue time against the grant window.
+  Issuer trust, verification time and current revocation remain verifier and host checks.
+
   ## Parameters
 
   The same as `BoundedAuthorityReportAdapter.sign_report/3`, except that
@@ -326,6 +332,9 @@ defmodule BoundedAuthorityReportAdapter.V3 do
       `grant_compact` is not a contract-major-3 grant.
     * `:invalid_key_handle`: the handle is not a `{module, term}` pair, or `public_key/1`
       failed or returned something other than a 65-byte P-256 point on the curve.
+    * `:holder_key_mismatch`: the handle's public key does not match the grant's holder thumbprint.
+    * `:grant_window_mismatch`: the proof's issue time is outside the grant's
+      validity window, from `nbf` (inclusive) to `exp` (exclusive).
     * `:signing_failed`: `sign/2` failed, returned something other than 64 bytes
       (a DER signature, for example), returned `r` or `s` out of range, or returned a
       signature that does not verify against the public key.
@@ -393,10 +402,11 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     issued_at = Map.get(opts, :issued_at, System.system_time(:second))
     proof_id = Map.get(opts, :proof_id) || generate_uuid()
 
-    with {:ok, report} <- validate_report(report),
+    with {:ok, report, grant} <- validate_report(report),
          {:ok, holder_public_key} <- resolve_public_key(key_handle),
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_proof_signing_input(proof, bounds),
+         :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
          {:ok, proof_compact} <-
            sign_and_assemble(key_handle, signing_input, holder_public_key, bounds) do
       {:ok, %{grant: report.grant_compact, proof: proof_compact}}
@@ -937,9 +947,21 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   # and the 65-byte successor pre-check).
   # ---------------------------------------------------------------------------
 
+  defp validate_grant_for_proof(grant, public_key, issued_at) do
+    with {:ok, thumbprint} <- Adapter.public_key_thumbprint(public_key),
+         true <- thumbprint == grant.holder_thumbprint do
+      if grant.not_before <= issued_at and issued_at < grant.expires_at,
+        do: :ok,
+        else: {:error, :grant_window_mismatch}
+    else
+      false -> {:error, :holder_key_mismatch}
+      {:error, :invalid} -> {:error, :invalid_key_handle}
+    end
+  end
+
   defp validate_report(report) when is_map(report) do
     with {:ok, grant_compact} <- required_binary(report, :grant_compact),
-         :ok <- matching_grant_major(grant_compact),
+         {:ok, grant} <- decode_report_grant(grant_compact),
          {:ok, operation} <- required_binary(report, :operation),
          {:ok, method} <- required_binary(report, :method),
          {:ok, target_uri} <- required_binary(report, :target_uri),
@@ -957,22 +979,15 @@ defmodule BoundedAuthorityReportAdapter.V3 do
          invocation_id: invocation_id,
          cast_arguments: cast_arguments,
          nonce: nonce
-       }}
+       }, grant}
     end
   end
 
   defp validate_report(_report), do: {:error, :invalid_report}
 
-  # The mixed-major fail-fast: a v3 proof pairs with a
-  # v3 grant, and BAP's proof producer only HASHES grant_compact: without
-  # this gate a v1 (or v2) grant would sail through into a credential no
-  # verifier accepts. The gate is the major's own bounded DECODER, not the
-  # header walk: v1 and v2 grants share the EdDSA header, so the major is
-  # only distinguishable in the payload's `v` claim, which each major's
-  # closed decode rejects on mismatch.
-  defp matching_grant_major(grant_compact) do
+  defp decode_report_grant(grant_compact) do
     case V3.decode_grant(grant_compact, %{}) do
-      {:ok, _decoded_grant} -> :ok
+      {:ok, grant} -> {:ok, grant}
       {:error, :invalid} -> {:error, :invalid_report}
     end
   end

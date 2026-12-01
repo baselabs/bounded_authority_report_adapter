@@ -516,7 +516,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
       audiences: ["https://api.example"],
       issued_at: @now - 600,
       not_before: @now - 600,
-      expires_at: @now + 3600,
+      expires_at: System.system_time(:second) + 3600,
       holder_thumbprint: holder_thumbprint,
       operations: [struct(operation_module, name: "run_job", selectors: [:all])]
     }

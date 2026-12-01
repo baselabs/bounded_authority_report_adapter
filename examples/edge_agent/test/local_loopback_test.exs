@@ -17,11 +17,9 @@ defmodule EdgeAgent.LocalLoopbackTest do
        (`401`, the typ gate); a loopback proof is rejected by the STANDARD
        receiver; `run_local_loopback/1` against a `localhost` URL fails closed
        at signing.
-    4. **The reserved-challenge defenses**: a proof signed under challenge A
-       presented with reserved challenge B → `401` (the {:required, nonce}
-       binding); an unreserved (never minted) nonce → `401`; a replayed
-       envelope → `401` (the challenge is single-use: consumed by the first
-       arrival, so a captured request cannot be replayed even once).
+    4. **Single-use challenges**: challenges survive invalid submissions, and only one
+       valid submission can use a challenge. A proof signed for a different challenge
+       or a challenge the listener never issued is rejected.
     5. **Boot binding**: the loopback receiver REFUSES to start on a
        non-loopback interface, and refuses a hand-configured `target_uri`
        (the target is derived from the listener, never configured).
@@ -164,16 +162,66 @@ defmodule EdgeAgent.LocalLoopbackTest do
                )
     end
 
-    test "a never-minted nonce is rejected (401)" do
+    test "a valid proof for a challenge the listener never issued is rejected (401)" do
       target = start_loopback_receiver({127, 0, 0, 1})
 
-      {grant, proof, invocation_id, _challenge} = loopback_signed_envelope(target)
+      {grant, proof, invocation_id, nonce} =
+        loopback_signed_envelope(target, "never-minted-nonce")
 
       assert {:ok, %{status: 401, body: "invalid"}} =
                Req.post(target,
-                 headers: envelope_headers(grant, proof, invocation_id, "never-minted-nonce"),
+                 headers: envelope_headers(grant, proof, invocation_id, nonce),
                  body: @body
                )
+    end
+
+    test "missing and malformed proofs leave the challenge usable" do
+      target = start_loopback_receiver({127, 0, 0, 1})
+      {grant, proof, invocation_id, challenge} = loopback_signed_envelope(target)
+      headers = envelope_headers(grant, proof, invocation_id, challenge)
+
+      for invalid_headers <- [
+            List.keydelete(headers, "x-ba-proof", 0),
+            List.keyreplace(headers, "x-ba-proof", 0, {"x-ba-proof", "invalid"})
+          ] do
+        assert {:ok, %{status: 401, body: "invalid"}} =
+                 Req.post(target, headers: invalid_headers, body: @body)
+      end
+
+      assert {:ok, %{status: 200, body: "accepted"}} =
+               Req.post(target, headers: headers, body: @body)
+    end
+
+    test "a valid proof for a different identity leaves the challenge usable" do
+      target = start_loopback_receiver({127, 0, 0, 1})
+      {grant, proof, invocation_id, challenge} = loopback_signed_envelope(target)
+
+      {other_grant, other_proof, other_invocation, ^challenge} =
+        loopback_signed_envelope(target, challenge, ed25519(<<3::256>>))
+
+      other_headers = envelope_headers(other_grant, other_proof, other_invocation, challenge)
+
+      assert {:ok, %{status: 401, body: "invalid"}} =
+               Req.post(target, headers: other_headers, body: @body)
+
+      assert {:ok, %{status: 200, body: "accepted"}} =
+               Req.post(target,
+                 headers: envelope_headers(grant, proof, invocation_id, challenge),
+                 body: @body
+               )
+    end
+
+    test "exactly one concurrent valid submission consumes the challenge" do
+      target = start_loopback_receiver({127, 0, 0, 1})
+      {grant, proof, invocation_id, challenge} = loopback_signed_envelope(target)
+      headers = envelope_headers(grant, proof, invocation_id, challenge)
+
+      results =
+        1..2
+        |> Task.async_stream(fn _ -> Req.post(target, headers: headers, body: @body) end)
+        |> Enum.map(fn {:ok, {:ok, %{status: status}}} -> status end)
+
+      assert Enum.sort(results) == [200, 401]
     end
 
     test "a replayed loopback envelope is rejected on the second request (401)" do
@@ -187,9 +235,6 @@ defmodule EdgeAgent.LocalLoopbackTest do
                  body: @body
                )
 
-      # Byte-identical replay: the challenge was CONSUMED by the first arrival
-      # (single-use), so this later arrival is rejected. An interceptor can
-      # still win first arrival; this test makes no interception guarantee.
       assert {:ok, %{status: 401, body: "invalid"}} =
                Req.post(target,
                  headers: envelope_headers(grant, proof, invocation_id, challenge),
@@ -231,8 +276,7 @@ defmodule EdgeAgent.LocalLoopbackTest do
   # A loopback envelope: reserves the LISTENER's challenge, then signs against
   # `target` (the canonical listener URI) binding that challenge. An explicit
   # `nonce` overrides the reservation (used where no loopback listener exists).
-  defp loopback_signed_envelope(target, nonce \\ nil) do
-    {pub, priv} = ed25519(@holder_seed)
+  defp loopback_signed_envelope(target, nonce \\ nil, {pub, priv} \\ ed25519(@holder_seed)) do
     {:ok, thumb} = EdgeAgent.Handle.thumbprint({pub, priv})
     {grant_compact, _issuer_pub} = EdgeAgent.DemoIssuer.signed_grant(thumb)
     {:ok, cast_arguments} = V1.Json.decode(@body)

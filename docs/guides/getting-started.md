@@ -157,6 +157,12 @@ report = %{
 {:ok, %{grant: grant, proof: proof}} = BoundedAuthorityReportAdapter.sign_report(report, holder)
 ```
 
+Use the holder key named in the grant. The proof's issue time must be at or after
+the grant's `nbf` and before its `exp`. The default issue time is the current Unix
+time. The signer returns `:holder_key_mismatch` or `:grant_window_mismatch` before
+calling custody to sign.
+
+
 The grant comes back unchanged; the proof is new. The adapter verified the proof's
 signature against the holder's public key before returning it, so a handle that signs
 with a different key than it reports gets `{:error, :signing_failed}`, never a bad proof.
@@ -198,11 +204,10 @@ V1.check_envelope(credentials, %{expected | nonce: {:required, "nonce-booking-2"
 #=> {:error, :invalid}
 ```
 
-A verifier's `{:error, :invalid}` does not say which check failed. The adapter checked
-only the proof it signed and passed the grant through untouched, so look at both: an
-expected-request field that differs (times, nonce, audience, body, invocation id), or the
-grant itself (issuer key, validity window, holder thumbprint). The adapter's own errors
-are a different set; [Errors](errors.md) lists them.
+A verifier's `{:error, :invalid}` can come from an expected-request field that differs
+(time, nonce, audience, body or invocation id) or from the grant itself (issuer key,
+validity window or holder thumbprint). The adapter passes through the grant's bytes.
+Its signing errors are listed in [Errors](errors.md).
 
 ## The invocation id
 

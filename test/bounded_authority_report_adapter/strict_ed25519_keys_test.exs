@@ -40,7 +40,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
   # --- one runner per public sign function: (attempt index, handle) -> result ------------
 
   defp holder_grant_compact do
-    {holder_pub, _} = TestKeys.holder_keypair()
+    {:ok, holder_pub} = HonestKey.public_key(@seed)
 
     {compact, _issuer_pub} =
       TestKeys.issuer_signed_grant_compact(TestKeys.holder_thumbprint_raw(holder_pub),
@@ -64,11 +64,12 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
     }
   end
 
-  defp run(:sign_report, i, handle), do: Adapter.sign_report(report(i), handle)
+  defp run(:sign_report, i, handle),
+    do: Adapter.sign_report(report(i), handle, issued_at: @now)
 
   defp run(:sign_local_loopback_report, i, handle) do
     report = %{report(i) | target_uri: "http://127.0.0.1:4000/invoke"}
-    Adapter.sign_local_loopback_report(report, handle)
+    Adapter.sign_local_loopback_report(report, handle, issued_at: @now)
   end
 
   defp run(:sign_anchor, i, handle) do

@@ -3,6 +3,13 @@
 Per-version notes, newest first. For the protocol package's own release notes, see its
 CHANGELOG; this page covers THIS library's releases.
 
+## Unreleased
+
+Report signing returns `:holder_key_mismatch` when the handle's key differs from the
+grant's holder and `:grant_window_mismatch` when the proof's issue time is outside
+`[nbf, exp)`. Handle both errors as invalid input. For offline signing, set
+`:issued_at` to the intended issue time and use a grant valid at that time.
+
 ## 1.5.1
 
 Run `mix deps.update bounded_authority_report_adapter`; the `~> 1.5` requirement already

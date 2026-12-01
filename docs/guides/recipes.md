@@ -23,6 +23,8 @@ defmodule MyApp.Signing do
       {:ok, envelope} -> {:ok, envelope}
       # The request was wrong: report it to whoever built it. Retrying cannot help.
       {:error, :invalid_report} -> {:error, :bad_request}
+      {:error, :holder_key_mismatch} -> {:error, :bad_request}
+      {:error, :grant_window_mismatch} -> {:error, :bad_request}
       {:error, {:producer_error, :invalid}} -> {:error, :bad_request}
       # Custody is wrong or down: fail this call; the telemetry handler raises the alarm.
       {:error, :invalid_key_handle} -> {:error, :signing_unavailable}

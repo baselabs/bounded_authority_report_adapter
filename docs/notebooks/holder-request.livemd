@@ -337,16 +337,13 @@ facts_of.(envelope_facts, [:version, :operation, :matched_audience, :authorizati
 ```elixir
 stranger_handle = {Demo.Ed25519Handle, ed25519_key.("stranger-key-1", :holder)}
 
-{:ok, %{proof: stranger_proof}} =
+{:error, :holder_key_mismatch} =
   Adapter.sign_report(report, stranger_handle, %{issued_at: now - 5})
 
 hotter = {:object, [{"sensor", {:string, "greenhouse-4"}}, {"celsius", {:integer, 35}}]}
 
 # Tampered proof.
 {:error, :invalid} = V1.check_envelope(%{credentials | proof: flip_one_byte.(proof)}, expected)
-
-# Stranger holder key.
-{:error, :invalid} = V1.check_envelope(%{credentials | proof: stranger_proof}, expected)
 
 # Wrong audience.
 {:error, :invalid} =

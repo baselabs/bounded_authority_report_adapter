@@ -181,12 +181,22 @@ defmodule EdgeAgentTest do
     invocation_id = "00000000-0000-4000-8000-000000000002"
     nonce = "demo-nonce-0002"
 
-    {:ok, %{proof: proof}} =
-      BoundedAuthorityReportAdapter.sign_report(
-        report(grant_compact, invocation_id, nonce),
-        {EdgeAgent.Handle, {stranger_pub, stranger_priv}},
-        %{}
+    # Build the mismatched proof through the protocol producer to exercise the receiver.
+    fields = report(grant_compact, invocation_id, nonce)
+
+    proof_input =
+      struct!(
+        V1.Proof,
+        Map.merge(fields, %{
+          holder_public_key: stranger_pub,
+          proof_id: "stranger-proof",
+          issued_at: System.system_time(:second)
+        })
       )
+
+    {:ok, signing_input} = V1.proof_signing_input(proof_input, %{})
+    {:ok, signature} = EdgeAgent.Handle.sign(signing_input.message, {stranger_pub, stranger_priv})
+    {:ok, proof} = V1.assemble_compact(signing_input, signature)
 
     {grant_compact, proof, invocation_id, nonce}
   end

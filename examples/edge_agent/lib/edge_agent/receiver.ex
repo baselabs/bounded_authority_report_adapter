@@ -24,8 +24,8 @@ defmodule EdgeAgent.Receiver do
        the published issuer key + the reconstructed expected request.
     3. Bind the verified envelope's `holder_thumbprint` to the configured
        identity key (§8): defeats cross-identity replay of a captured envelope.
-    4. Claim the nonce on the replay ledger (§9): defeats same-identity replay
-       within the proof window.
+    4. Atomically consume the listener's challenge in loopback mode or record the
+       identity and nonce in the standard profile's replay ledger (§9).
 
   Every failure collapses to the SAME `401 invalid` body (§5): an attacker learns
   nothing about which factor failed.
@@ -116,8 +116,8 @@ defmodule EdgeAgent.Receiver do
 
   @impl true
   def call(%{method: "GET"} = conn, %{loopback: true} = _config) do
-    # The listener mints a fresh challenge. Atomic consumption rejects later uses;
-    # an interceptor can still win first arrival and deny the legitimate sender.
+    # The listener mints a fresh challenge. An interceptor with a captured valid
+    # request can still reach the listener first.
     challenge = NonceLedger.reserve_challenge()
     Plug.Conn.send_resp(conn, 200, challenge)
   end
@@ -166,15 +166,8 @@ defmodule EdgeAgent.Receiver do
   # per the receiver's configured profile), an identity-binding mismatch, AND a
   # replay ALL collapse to :invalid -> the uniform 401. nil grant/proof (a
   # header absent) hits the verifier's non-binary catch-all clause -> :invalid.
-  #
-  # In loopback mode the nonce is a RESERVED CHALLENGE: the presented value
-  # must be one THIS receiver minted (GET) and not yet consumed: atomically
-  # consumed HERE before verification: even invalid attempts can burn a challenge.
-  # An interceptor can win first arrival. The standard profile keeps the
-  # client-nonce + ledger model (§9): its transport is TLS-authenticated.
   defp verify(raw_body, grant, proof, invocation_id, nonce, config) do
     with {:ok, cast_arguments} <- V1.Json.decode(raw_body),
-         :ok <- maybe_consume_challenge(config.loopback, nonce),
          {:ok, facts} <-
            check_envelope(config.profile, grant, proof, %V1.ExpectedRequest{
              trusted_issuer: %V1.TrustedIssuer{
@@ -194,18 +187,18 @@ defmodule EdgeAgent.Receiver do
              nonce: {:required, nonce},
              bounds: V1.Bounds.maximum()
            }),
-         :ok <- bind_and_dedupe(facts.holder_thumbprint, config.expected_identity_key, nonce) do
+         :ok <-
+           bind_and_record_nonce(
+             config.profile,
+             facts.holder_thumbprint,
+             config.expected_identity_key,
+             nonce
+           ) do
       :ok
     else
       _ -> :invalid
     end
   end
-
-  defp maybe_consume_challenge(true, nonce) when is_binary(nonce),
-    do: NonceLedger.consume_challenge(nonce)
-
-  defp maybe_consume_challenge(true, _nonce), do: {:error, :unknown_challenge}
-  defp maybe_consume_challenge(false, _nonce), do: :ok
 
   # The profile selection is EXPLICIT per receiver instance (boot-time), never
   # per request data: the standard verifier rejects ba+loopback-proof bytes and
@@ -220,11 +213,7 @@ defmodule EdgeAgent.Receiver do
     Loopback.check_envelope(%V1.Credentials{grant: grant, proof: proof}, expected)
   end
 
-  # §8 identity binding + §9 nonce dedup folded into one step: both need the
-  # configured identity's thumbprint, so compute it once. A thumbprint mismatch
-  # (the envelope's holder is not the identity this transport authenticated)
-  # rejects; then the nonce is atomically claimed (a replay rejects).
-  defp bind_and_dedupe(holder_thumbprint, identity_raw_key, nonce) do
+  defp bind_and_record_nonce(profile, holder_thumbprint, identity_raw_key, nonce) do
     with {:ok, jwk} <- Jwk.encode_public(identity_raw_key, %{}),
          {:ok, thumbprint} <- Jwk.thumbprint(jwk, %{}) do
       identity_thumbprint = Base.url_decode64!(thumbprint, padding: false)
@@ -232,10 +221,16 @@ defmodule EdgeAgent.Receiver do
       cond do
         identity_thumbprint != holder_thumbprint -> {:error, :not_bound}
         not is_binary(nonce) -> {:error, :no_nonce}
-        true -> NonceLedger.claim(identity_thumbprint, nonce)
+        true -> record_nonce(profile, identity_thumbprint, nonce)
       end
     end
   end
+
+  defp record_nonce(:local_loopback, _identity_thumbprint, nonce),
+    do: NonceLedger.consume_challenge(nonce)
+
+  defp record_nonce(:standard, identity_thumbprint, nonce),
+    do: NonceLedger.claim(identity_thumbprint, nonce)
 
   defp first_header(conn, name) do
     case Plug.Conn.get_req_header(conn, name) do

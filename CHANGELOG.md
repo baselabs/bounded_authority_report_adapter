@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Refuse to sign report proofs when the holder key differs from the grant or the
+  proof's issue time is outside the grant window. These checks run before custody signs.
+- Consume a loopback challenge only after the receiver verifies the credential and
+  binds the holder to the expected identity. Concurrent valid submissions can use
+  the challenge only once.
+
 ## [1.5.1]: 2026-11-28
 
 - Return `:invalid_action_approval` for malformed action approval record fields and

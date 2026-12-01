@@ -53,16 +53,11 @@ defmodule EdgeAgent.Receiver.NonceLedger do
   end
 
   @doc """
-  Atomically consumes a reserved challenge. `:ok` if `challenge` was minted by
-  `reserve_challenge/0` and is unconsumed; `{:error, :unknown_challenge}`
-  otherwise (never minted, or already used). `:ets.take/2` is the atomic
-  take: two concurrent requests presenting the same challenge cannot both
-  consume it. This prevents later consumption, not first-arrival interception:
-  an attacker can submit a captured valid request first and deny the sender.
-  Authenticated confidential transport, identity binding, host policy, current
-  revocation and durable nonce/invocation admission remain host obligations.
-  The receiver consumes before verification, so invalid attempts can burn a
-  challenge too; this is a transport demo with no business effects.
+  Atomically consumes a challenge after the receiver verifies the credential and
+  binds the holder to the expected identity. Returns `:ok` for a challenge minted
+  by `reserve_challenge/0` that is still available, or `{:error, :unknown_challenge}`
+  otherwise. The atomic `:ets.take/2` lets only one concurrent request consume it.
+  An interceptor who submits a captured valid request first can still deny the sender.
   """
   @spec consume_challenge(binary()) :: :ok | {:error, :unknown_challenge}
   def consume_challenge(challenge) when is_binary(challenge) do

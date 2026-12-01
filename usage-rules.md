@@ -28,6 +28,8 @@
    your wall clock. The default is `System.system_time(:second)`; tests and offline flows
    that verify at a fixed `evaluation_time` need the option, or the proof falls outside
    `proof_max_age`.
+   Report signing checks the holder key named by the grant and requires the proof's
+   issue time to fall within the grant window, including `nbf` and excluding `exp`.
 6. `cast_arguments` must be the protocol's tagged `Json.value()` form, produced by
    `BoundedAuthorityProtocol.V1.Json.decode/2` from the same raw bytes on both sides. A
    raw map is refused (`{:producer_error, :invalid}`). Decoding different bytes on the two

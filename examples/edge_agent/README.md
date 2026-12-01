@@ -50,10 +50,11 @@ result: {:ok, 200, "accepted"}
 ```
 
 The local-loopback profile (development listeners) has its own pair of commands. Its flow
-is challenge-first: the agent GETs a single-use nonce that the listener reserved, signs it
+starts when the agent GETs a single-use challenge from the listener, signs it
 with `sign_local_loopback_report/3`, and POSTs. The receiver derives its expected target
 from its own bound address and port, refuses to boot on a non-loopback interface, and
-consumes the challenge before verifying the proof. For production admission, follow the
+consumes the challenge atomically after verification and holder identity binding.
+For production admission, follow the
 [integration guide](../../docs/guides/framework-integration.md#11-complete-host-admission-before-any-effect).
 
 ```bash
