@@ -18,6 +18,45 @@ signs the issuer's grants, chain checkpoints, key rotations and content assertio
 
 Verifiers depend only on the protocol package, never on this one.
 
+## Why use the Report Adapter with the agents you already run
+
+An agent that uses BAP signs a proof for every request it makes. This library is how an
+Elixir agent or service does that signing without ever holding a private key. Your agent keeps
+its prompts and tools; its signing key stays in your HSM or KMS, out of reach of the model,
+its context window, its tool output and your logs.
+
+Think of a notary who keeps the seal in a safe and checks each document before stamping it.
+The agent asks for a signature. The library checks what it is about to sign, and your key
+store signs only what that key version is allowed to sign.
+
+| | Signing in your own agent code | With the Report Adapter added |
+|---|---|---|
+| **Where the key is** | Often an environment variable or a file the agent process can read | Behind a key handle that reaches your key store; only an opaque reference passes through the library |
+| **A request the grant does not cover** | Signed and sent; the service refuses it later | Refused before signing: an operation the grant does not name, arguments outside its limits, the wrong holder key or a time outside the grant's window |
+| **A key used for the wrong job** | Any code with the key can sign anything | Each key version lists what it may sign, and the library checks the bytes it is given, so a holder key cannot be made to sign a grant |
+| **Checking production before go-live** | A manual test | `mix bounded_authority_report_adapter.doctor` checks the live handle and treats a failed check as fatal |
+| **Agents on one machine** | Ad hoc local tokens | Proofs for local services on `127.0.0.1`, with each local challenge accepted once |
+
+**Where the Report Adapter adds little**
+
+Verifiers never need it; they depend only on the
+protocol package. If your service already signs with keys in a KMS and enforces per-key purposes
+there, the library mainly saves you from building the exact protocol bytes yourself.
+
+**Where the Report Adapter earns its place**
+
+- The signing key must never be readable by the agent process.
+- A request the grant does not cover should fail before it leaves.
+- One key must not be usable to sign for another purpose.
+
+**What the Report Adapter does not do**
+
+It does not verify requests or decide anything; the
+check that counts is the one in the service that receives the request. It is not key custody, an
+issuer runtime, a transport or a store: it calls your handle and returns compact strings.
+
+**Related open protocols.** Each does one job and can be used without the others. [ABP](https://github.com/baselabs/agent_blueprint_protocol) describes an agent and its declared limits so a host can check them. [CAP](https://github.com/baselabs/charter_agreement_protocol) records what the parties agreed and which version is in force. [BAP](https://github.com/baselabs/bounded_authority_protocol) lets a service check a signed grant for each action an agent attempts. [RequestSeal](https://github.com/baselabs/request_seal) lets a receiver check which key signed each HTTP request or response and that the signed parts arrived unchanged.
+
 ## What this is not
 
 - **Not a general credential verifier.** The protocol package verifies envelopes and evidence.
