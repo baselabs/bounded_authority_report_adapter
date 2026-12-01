@@ -61,9 +61,9 @@ defmodule EdgeAgent.PlugRecipeTest do
         holder
       )
 
-    {:ok, issuer_public_key} = dev_key.public_key({:issuer, "issuer-key-1"})
-    {:ok, holder_public_key} = dev_key.public_key({:holder, "holder-key-1"})
-    {:ok, other_public_key} = dev_key.public_key({:holder, "another-key-1"})
+    {:ok, {_, issuer_public_key, _, _}} = dev_key.key_snapshot({:issuer, "issuer-key-1"})
+    {:ok, {_, holder_public_key, _, _}} = dev_key.key_snapshot({:holder, "holder-key-1"})
+    {:ok, {_, other_public_key, _, _}} = dev_key.key_snapshot({:holder, "another-key-1"})
 
     ledger = :ets.new(:admissions, [:set, :public])
     policy = MapSet.new(["archive_document"])

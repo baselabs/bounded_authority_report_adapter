@@ -5,14 +5,14 @@
 Open this `.livemd` file in [Livebook](https://livebook.dev) and choose **Run all**.
 Requires Elixir 1.18–1.20 and OTP 27–29 with access to public Hex. No secrets or external services are needed.
 
-Sign grants, enforce selector refusals, and check an authority-signed issuer-role attestation. A role declaration alone is caller metadata.
+Sign grants, enforce selector refusals, and check an authority-signed issuer-role attestation. The issuer version allows grant signing. The verifier configures issuer trust separately.
 
-This notebook installs the exact published adapter 1.5.1. The adapter self-verifies every signature it produces and optionally verifies a role attestation; envelope verification is the protocol package’s job. Verification is not authorization.
+This notebook installs adapter 2.0.0. The adapter self-verifies every signature it produces and optionally verifies a role attestation; envelope verification is the protocol package’s job. Verification is not authorization.
 
 ```elixir
-Mix.install([{:bounded_authority_report_adapter, "== 1.5.1"}])
+Mix.install([{:bounded_authority_report_adapter, "== 2.0.0"}])
 
-"1.5.1" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
+"2.0.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
 :installed
 ```
 
@@ -30,15 +30,22 @@ This is an actual OTP process holding freshly generated demonstration keys. Hand
 defmodule Demo.Custody do
   use GenServer
 
+  alias BoundedAuthorityReportAdapter.Custody
+
   def start_link, do: GenServer.start_link(__MODULE__, %{})
-  def new(pid, suite, key_id, role), do: GenServer.call(pid, {:new, suite, key_id, role})
-  def sign(key, message), do: GenServer.call(key.custody, {:sign, key.reference, message}, 5_000)
+  def new(pid, suite, key_id, purposes), do: GenServer.call(pid, {:new, suite, key_id, purposes})
+
+  def snapshot(%{custody: pid, reference: reference}),
+    do: GenServer.call(pid, {:snapshot, reference}, 5_000)
+
+  def sign({pid, reference}, purpose, message),
+    do: GenServer.call(pid, {:sign, reference, purpose, message}, 5_000)
 
   @impl true
   def init(keys), do: {:ok, keys}
 
   @impl true
-  def handle_call({:new, suite, key_id, role}, _from, keys) do
+  def handle_call({:new, suite, key_id, purposes}, _from, keys) do
     {public, private} =
       case suite do
         :ed25519 -> :crypto.generate_key(:eddsa, :ed25519)
@@ -46,43 +53,51 @@ defmodule Demo.Custody do
       end
 
     reference = make_ref()
-    key = %{custody: self(), reference: reference, key_id: key_id, role: role, public: public}
-    {:reply, key, Map.put(keys, reference, {suite, private})}
+    key = %{custody: self(), reference: reference, key_id: key_id, public: public}
+    {:reply, key, Map.put(keys, reference, {suite, key_id, public, purposes, private})}
   end
 
-  def handle_call({:sign, reference, message}, _from, keys) do
-    signature =
-      case Map.fetch!(keys, reference) do
-        {:ed25519, private} -> :crypto.sign(:eddsa, :none, message, [private, :ed25519])
-        {:p256, private} -> :crypto.sign(:ecdsa, :sha256, message, [private, :prime256v1])
+  def handle_call({:snapshot, reference}, _from, keys) do
+    result =
+      case Map.fetch(keys, reference) do
+        {:ok, {_suite, key_id, public, purposes, _private}} ->
+          {:ok, {key_id, public, purposes, {self(), reference}}}
+
+        :error ->
+          {:error, :unknown_version}
       end
 
-    {:reply, {:ok, signature}, keys}
+    {:reply, result, keys}
   end
+
+  def handle_call({:sign, reference, purpose, message}, _from, keys) do
+    result =
+      with {:ok, {suite, _key_id, _public, allowed, private}} <- Map.fetch(keys, reference),
+           true <- purpose in allowed,
+           {:ok, ^purpose} <- Custody.purpose(message) do
+        {:ok, sign_bytes(suite, message, private)}
+      else
+        _ -> {:error, :purpose_mismatch}
+      end
+
+    {:reply, result, keys}
+  end
+
+  defp sign_bytes(:ed25519, message, private),
+    do: :crypto.sign(:eddsa, :none, message, [private, :ed25519])
+
+  defp sign_bytes(:p256, message, private),
+    do: :crypto.sign(:ecdsa, :sha256, message, [private, :prime256v1])
 end
 
 defmodule Demo.Ed25519Handle do
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def sign(message, key), do: Demo.Custody.sign(key, message)
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
 
   @impl true
-  def public_key(key), do: {:ok, key.public}
-
-  @impl true
-  def thumbprint(key), do: BoundedAuthorityReportAdapter.public_key_thumbprint(key.public)
-
-  @impl true
-  def key_identity(key), do: {:ok, {key.key_id, key.public}}
-
-  @impl true
-  def key_snapshot(key) do
-    {:ok, {key.key_id, key.public, Map.take(key, [:custody, :reference])}}
-  end
-
-  @impl true
-  def signing_identity(key), do: {:ok, {key.role, key.key_id, key.public}}
+  def sign(purpose, message, reference), do: Demo.Custody.sign(reference, purpose, message)
 end
 
 defmodule Demo.P256Handle do
@@ -91,8 +106,11 @@ defmodule Demo.P256Handle do
   @n 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 
   @impl true
-  def sign(message, key) do
-    with {:ok, der} <- Demo.Custody.sign(key, message),
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference) do
+    with {:ok, der} <- Demo.Custody.sign(reference, purpose, message),
          {:ok, <<r::unsigned-big-256, s::unsigned-big-256>>} <-
            BoundedAuthorityProtocol.Es256.der_to_raw(der) do
       # Exercise the adapter's normalization with a valid high-S signature.
@@ -100,23 +118,6 @@ defmodule Demo.P256Handle do
       {:ok, <<r::unsigned-big-256, high_s::unsigned-big-256>>}
     end
   end
-
-  @impl true
-  def public_key(key), do: {:ok, key.public}
-
-  @impl true
-  def thumbprint(key), do: BoundedAuthorityReportAdapter.public_key_thumbprint(key.public)
-
-  @impl true
-  def key_identity(key), do: {:ok, {key.key_id, key.public}}
-
-  @impl true
-  def key_snapshot(key) do
-    {:ok, {key.key_id, key.public, Map.take(key, [:custody, :reference])}}
-  end
-
-  @impl true
-  def signing_identity(key), do: {:ok, {key.role, key.key_id, key.public}}
 end
 
 {:ok, custody} = Demo.Custody.start_link()
@@ -156,27 +157,26 @@ alias BoundedAuthorityReportAdapter, as: Adapter
 ```elixir
 now = System.system_time(:second)
 
-ed25519_key = fn key_id, role ->
-  Demo.Custody.new(custody, :ed25519, key_id, role)
+ed25519_key = fn key_id, purposes ->
+  Demo.Custody.new(custody, :ed25519, key_id, purposes)
 end
 
-p256_key = fn key_id, role ->
-  Demo.Custody.new(custody, :p256, key_id, role)
+p256_key = fn key_id, purposes ->
+  Demo.Custody.new(custody, :p256, key_id, purposes)
 end
 
 # Ed25519 keys (contract-major 1 and the content-assertion profile).
-issuer = ed25519_key.("issuer-key-1", :issuer)
-holder = ed25519_key.("holder-key-1", :holder)
-attestor = ed25519_key.("attestor-key-1", :attestor)
-chain_key = ed25519_key.("chain-key-1", :chain)
-next_chain_key = ed25519_key.("chain-key-2", :chain)
-publisher = ed25519_key.("publisher-key-1", :publisher)
+issuer = ed25519_key.("issuer-key-1", [:grant, :diagnostic_probe])
+holder = ed25519_key.("holder-key-1", [:holder_proof, :loopback_proof, :diagnostic_probe])
+chain_key = ed25519_key.("chain-key-1", [:chain_anchor, :key_transition])
+next_chain_key = ed25519_key.("chain-key-2", [:chain_anchor, :key_transition])
+publisher = ed25519_key.("publisher-key-1", [:content_assertion])
 
 # P-256 keys (contract-major 3, ES256).
-ec_issuer = p256_key.("issuer-ec-key-1", :issuer)
-ec_holder = p256_key.("holder-ec-key-1", :holder)
-ec_chain_key = p256_key.("chain-ec-key-1", :chain)
-ec_next_chain_key = p256_key.("chain-ec-key-2", :chain)
+ec_issuer = p256_key.("issuer-ec-key-1", [:grant, :diagnostic_probe])
+ec_holder = p256_key.("holder-ec-key-1", [:holder_proof, :loopback_proof, :diagnostic_probe])
+ec_chain_key = p256_key.("chain-ec-key-1", [:chain_anchor, :key_transition])
+ec_next_chain_key = p256_key.("chain-ec-key-2", [:chain_anchor, :key_transition])
 
 # What a verifier is told about a key: its id, its public half, and when it is valid.
 validity = fn key ->
@@ -219,7 +219,7 @@ end
 ```elixir
 issuer_handle = {Demo.Ed25519Handle, issuer}
 holder_handle = {Demo.Ed25519Handle, holder}
-{:ok, holder_thumbprint} = Demo.Ed25519Handle.thumbprint(holder)
+{:ok, holder_thumbprint} = Adapter.public_key_thumbprint(holder.public)
 
 grant_input = %{
   issuer: "https://issuer.example",
@@ -263,10 +263,10 @@ facts_of.(grant_facts, [:version, :grant_id, :matched_audience, :authorization])
 ```
 
 ```elixir
-holder_declared_issuer_key = {Demo.Ed25519Handle, %{issuer | role: :holder}}
+holder_without_grant = {Demo.Ed25519Handle, holder}
 
-# Holder role handle.
-{:error, :invalid_key_handle} = Adapter.sign_grant(grant_input, holder_declared_issuer_key)
+# The holder version has no grant purpose.
+{:error, :invalid_key_handle} = Adapter.sign_grant(grant_input, holder_without_grant)
 
 # Tampered grant.
 {:error, :invalid} = V1.verify_grant(flip_one_byte.(grant), trusted_issuer, expected_grant)
@@ -287,9 +287,12 @@ holder_declared_issuer_key = {Demo.Ed25519Handle, %{issuer | role: :holder}}
 ```
 
 ```elixir
+{attestor_public, attestor_private} = :crypto.generate_key(:eddsa, :ed25519)
+attestor = %{key_id: "attestor-key-1", public: attestor_public}
+
 attest = fn attestation ->
   {:ok, input} = RoleAttestation.attestation_signing_input(attestation, %{})
-  {:ok, signature} = Demo.Ed25519Handle.sign(input.message, attestor)
+  signature = :crypto.sign(:eddsa, :none, input.message, [attestor_private, :ed25519])
   {:ok, compact} = RoleAttestation.assemble_compact(input, signature)
   compact
 end

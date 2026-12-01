@@ -5,11 +5,22 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsHandle do
   # input return byte-identical compacts (ECDSA is randomized; Ed25519 is not).
   @behaviour BoundedAuthorityReportAdapter
 
+  alias BoundedAuthorityReportAdapter.Custody
+
   @impl true
-  def sign(message, %{suite: :ed25519, private: private}),
+  def sign(purpose, message, %{role: role} = reference) do
+    with true <- purpose in purposes(role),
+         {:ok, ^purpose} <- Custody.purpose(message) do
+      sign_bytes(message, reference)
+    else
+      _ -> {:error, :purpose_mismatch}
+    end
+  end
+
+  defp sign_bytes(message, %{suite: :ed25519, private: private}),
     do: {:ok, :crypto.sign(:eddsa, :none, message, [private, :ed25519])}
 
-  def sign(message, %{suite: :p256, private: private}) do
+  defp sign_bytes(message, %{suite: :p256, private: private}) do
     key = {__MODULE__, :crypto.hash(:sha256, private <> message)}
 
     signature =
@@ -32,27 +43,13 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsHandle do
   end
 
   @impl true
-  def public_key(%{public: public}), do: {:ok, public}
+  def key_snapshot(%{key_id: key_id, public: public, role: role} = reference),
+    do: {:ok, {key_id, public, purposes(role), reference}}
 
-  @impl true
-  def thumbprint(%{suite: suite, public: public}) do
-    jwk_module =
-      if suite == :ed25519,
-        do: BoundedAuthorityProtocol.V1.Jwk,
-        else: BoundedAuthorityProtocol.V3.EcJwk
+  defp purposes(:issuer), do: [:grant]
 
-    with {:ok, jwk} <- jwk_module.encode_public(public, %{}),
-         {:ok, thumbprint} <- jwk_module.thumbprint(jwk, %{}) do
-      {:ok, Base.url_decode64!(thumbprint, padding: false)}
-    end
-  end
-
-  @impl true
-  def key_identity(%{key_id: key_id, public: public}), do: {:ok, {key_id, public}}
-
-  @impl true
-  def signing_identity(%{role: role, key_id: key_id, public: public}),
-    do: {:ok, {role, key_id, public}}
+  defp purposes(:holder),
+    do: [:holder_proof, :loopback_proof, :chain_anchor, :key_transition, :content_assertion]
 end
 
 defmodule BoundedAuthorityReportAdapter.RefusalProbeHandle do
@@ -62,15 +59,10 @@ defmodule BoundedAuthorityReportAdapter.RefusalProbeHandle do
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def sign(_message, _ref), do: called(:sign)
+  def sign(_purpose, _message, _ref), do: called(:sign)
+
   @impl true
-  def public_key(_ref), do: called(:public_key)
-  @impl true
-  def thumbprint(_ref), do: called(:thumbprint)
-  @impl true
-  def key_identity(_ref), do: called(:key_identity)
-  @impl true
-  def signing_identity(_ref), do: called(:signing_identity)
+  def key_snapshot(_ref), do: called(:key_snapshot)
 
   defp called(callback) do
     send(self(), {:callback_called, callback})
@@ -88,9 +80,9 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
 
   use ExUnit.Case, async: true
 
-  # The generative tests draw from :rand, which ExUnit seeds for each test from the run's
+  # The generative tests use :rand, which ExUnit seeds for each test from the run's
   # seed (printed as "Running ExUnit with seed: N"); a failure message repeats it, so
-  # `mix test --seed N` reproduces the failing draw.
+  # `mix test --seed N` reproduces the failing case.
 
   alias BoundedAuthorityProtocol.ContentAssertion
   alias BoundedAuthorityProtocol.RoleAttestation
@@ -508,7 +500,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
   ## fixtures
 
   defp grant_input(holder, operation_module) do
-    {:ok, holder_thumbprint} = Handle.thumbprint(holder)
+    {:ok, holder_thumbprint} = Adapter.public_key_thumbprint(holder.public)
 
     %{
       issuer: "https://issuer.example",

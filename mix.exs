@@ -1,7 +1,7 @@
 defmodule BoundedAuthorityReportAdapter.MixProject do
   use Mix.Project
 
-  @version "1.5.1"
+  @version "2.0.0"
   @protocol_release {:bounded_authority_protocol, "~> 1.5"}
   @source_url "https://github.com/baselabs/bounded_authority_report_adapter"
 
@@ -192,6 +192,7 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
       groups_for_modules: [
         Signing: [BoundedAuthorityReportAdapter, BoundedAuthorityReportAdapter.V3],
         "Observe and preflight": [
+          BoundedAuthorityReportAdapter.Custody,
           BoundedAuthorityReportAdapter.Telemetry,
           Mix.Tasks.BoundedAuthorityReportAdapter.Doctor
         ]

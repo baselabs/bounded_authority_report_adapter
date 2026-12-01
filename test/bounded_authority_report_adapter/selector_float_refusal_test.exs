@@ -7,7 +7,7 @@ defmodule BoundedAuthorityReportAdapter.SelectorFloatRefusalTest do
   integer-tagged, so the value a verifier reads differs in tag from the value the issuer
   meant. From protocol 1.0.0 the protocol's grant producer refuses any selector value that
   holds one, at any depth and including range bounds, and `sign_grant/3` returns
-  `{:error, {:producer_error, :invalid}}` before `sign/2` is called. Protocol 0.9.1 and
+  `{:error, {:producer_error, :invalid}}` before `sign/3` is called. Protocol 0.9.1 and
   earlier sign these values.
 
   `@protocol_refuses_integral_float_selectors` states which of the two the locked protocol
@@ -57,30 +57,23 @@ defmodule BoundedAuthorityReportAdapter.SelectorFloatRefusalTest do
 
   defmodule Issuer do
     @moduledoc false
-    # An issuer handle for either suite that reports each sign/2 call to the calling process.
+    # An issuer handle for either suite that reports each sign/3 call to the calling process.
     @behaviour BoundedAuthorityReportAdapter
 
     @impl true
-    def sign(message, {:ed25519, _public_key, private_key}) do
+    def sign(:grant, message, {:ed25519, _public_key, private_key}) do
       send(self(), :signed)
       {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
     end
 
-    def sign(message, {:p256, _public_key, private_key}) do
+    def sign(:grant, message, {:p256, _public_key, private_key}) do
       send(self(), :signed)
       {:ok, TestKeys.ec_sign_raw_low_s(message, private_key)}
     end
 
     @impl true
-    def public_key({_suite, public_key, _private_key}), do: {:ok, public_key}
-
-    @impl true
-    def thumbprint({_suite, public_key, _private_key}),
-      do: BoundedAuthorityReportAdapter.public_key_thumbprint(public_key)
-
-    @impl true
-    def signing_identity({_suite, public_key, _private_key}),
-      do: {:ok, {:issuer, "issuer-key-1", public_key}}
+    def key_snapshot({_suite, public_key, _private_key} = reference),
+      do: {:ok, {"issuer-key-1", public_key, [:grant], reference}}
   end
 
   describe "contract-major 1 (BoundedAuthorityReportAdapter.sign_grant/3)" do
@@ -166,7 +159,7 @@ defmodule BoundedAuthorityReportAdapter.SelectorFloatRefusalTest do
       assert result == {:error, {:producer_error, :invalid}},
              "#{inspect(selector)} must be refused by the protocol's producer"
 
-      refute_received :signed, "#{inspect(selector)} reached sign/2 before the refusal"
+      refute_received :signed, "#{inspect(selector)} reached sign/3 before the refusal"
     else
       assert {:ok, %{grant: _grant}} = result,
              "the locked protocol refused #{inspect(selector)}: it carries erratum 6, so " <>

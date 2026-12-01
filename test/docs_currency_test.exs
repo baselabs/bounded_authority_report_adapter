@@ -65,8 +65,9 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
         "\n" <>
         File.read!("docs/guides/recipes.md") <>
         "\n" <>
-        File.read!("docs/guides/upgrading.md")
+        current_stability_contract()
 
+    # Migration history documents the old versions, including callbacks removed in 2.0.
     # `Module.Sub.fun/arity` or bare `fun/arity` in backticks.
     identifiers =
       Regex.scan(~r/`([A-Za-z_][\w.]*\.)?([a-z_]\w*)\/(\d+)`/, doc)
@@ -362,6 +363,13 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
   end
 
   ## helpers
+
+  defp current_stability_contract do
+    [_, contract] =
+      String.split(File.read!("docs/guides/upgrading.md"), "## Stability contract", parts: 2)
+
+    contract
+  end
 
   defp assert_contributor_guidance!(guide) do
     guide = String.replace(guide, ~r/\s+/, " ")

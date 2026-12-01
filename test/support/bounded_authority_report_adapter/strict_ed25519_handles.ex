@@ -2,10 +2,9 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519Handles do
   @moduledoc """
   Test-only key handles and key encodings for the strict Ed25519 suite.
 
-  Two handles, both implementing every callback the six public sign functions resolve
-  (`public_key/1`, `key_identity/1`, `signing_identity/1` as `:issuer`, `thumbprint/1`):
+  The strict-key fixtures expose the version and its purposes through `key_snapshot/1`.
 
-    * `WeakKey` presents a caller-chosen 32-byte public key and always answers `sign/2` with
+    * `WeakKey` presents a caller-chosen 32-byte public key and always answers `sign/3` with
       the forged signature `R = identity, S = 0`. Under the identity key (or any alias of it)
       that signature verifies for every message under a cofactorless backend; under a
       small-order key of order 2, 4 or 8 it verifies for the messages whose challenge scalar
@@ -15,7 +14,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519Handles do
       `S = k * a mod L`. That is a genuine signature under a genuine, acceptable key. A
       cofactorless backend accepts it; rule S1 refuses it because `R` is small-order.
 
-  Both count `sign/2` calls in the process dictionary so a test can assert the signer was
+  Both count `sign/3` calls in the process dictionary so a test can assert the signer was
   never reached.
   """
 
@@ -55,32 +54,20 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519Handles do
     @kid "honest-key-001"
 
     @impl true
-    def sign(message, seed) when is_binary(message) do
+    def sign(_purpose, message, seed) when is_binary(message) do
       {:ok, :crypto.sign(:eddsa, :none, message, [seed, :ed25519])}
     end
 
-    @impl true
-    def public_key(seed) do
+    def fixture_public_key(seed) do
       {public_key, _private} = :crypto.generate_key(:eddsa, :ed25519, seed)
       {:ok, public_key}
     end
 
     @impl true
-    def thumbprint(seed) do
-      {:ok, public_key} = public_key(seed)
-      {:ok, BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)}
-    end
+    def key_snapshot(seed) do
+      {:ok, public_key} = fixture_public_key(seed)
 
-    @impl true
-    def key_identity(seed) do
-      {:ok, public_key} = public_key(seed)
-      {:ok, {@kid, public_key}}
-    end
-
-    @impl true
-    def signing_identity(seed) do
-      {:ok, public_key} = public_key(seed)
-      {:ok, {:issuer, @kid, public_key}}
+      {:ok, {@kid, public_key, BoundedAuthorityReportAdapter.VersionedCustodian.purposes(), seed}}
     end
   end
 
@@ -92,22 +79,17 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519Handles do
     @counter {__MODULE__, :sign_calls}
 
     @impl true
-    def sign(message, _public_key) when is_binary(message) do
+    def sign(_purpose, message, _public_key) when is_binary(message) do
       Process.put(@counter, sign_calls() + 1)
       {:ok, BoundedAuthorityReportAdapter.StrictEd25519Handles.forged_signature()}
     end
 
     @impl true
-    def public_key(public_key), do: {:ok, public_key}
-
-    @impl true
-    def thumbprint(_public_key), do: {:ok, <<0::256>>}
-
-    @impl true
-    def key_identity(public_key), do: {:ok, {@kid, public_key}}
-
-    @impl true
-    def signing_identity(public_key), do: {:ok, {:issuer, @kid, public_key}}
+    def key_snapshot(public_key),
+      do:
+        {:ok,
+         {@kid, public_key, BoundedAuthorityReportAdapter.VersionedCustodian.purposes(),
+          public_key}}
 
     def sign_calls, do: Process.get(@counter) || 0
     def reset, do: Process.put(@counter, 0)
@@ -122,7 +104,9 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519Handles do
     @counter {__MODULE__, :sign_calls}
 
     @impl true
-    def sign(message, seed) when is_binary(message) do
+    def sign(_purpose, message, seed), do: fixture_signature(message, seed)
+
+    def fixture_signature(message, seed) when is_binary(message) do
       Process.put(@counter, sign_calls() + 1)
       {public_key, _private} = :crypto.generate_key(:eddsa, :ed25519, seed)
       r = <<1, 0::248>>
@@ -131,28 +115,16 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519Handles do
       {:ok, r <> <<s::little-size(256)>>}
     end
 
-    @impl true
-    def public_key(seed) do
+    def fixture_public_key(seed) do
       {public_key, _private} = :crypto.generate_key(:eddsa, :ed25519, seed)
       {:ok, public_key}
     end
 
     @impl true
-    def thumbprint(seed) do
-      {:ok, public_key} = public_key(seed)
-      {:ok, BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)}
-    end
+    def key_snapshot(seed) do
+      {:ok, public_key} = fixture_public_key(seed)
 
-    @impl true
-    def key_identity(seed) do
-      {:ok, public_key} = public_key(seed)
-      {:ok, {@kid, public_key}}
-    end
-
-    @impl true
-    def signing_identity(seed) do
-      {:ok, public_key} = public_key(seed)
-      {:ok, {:issuer, @kid, public_key}}
+      {:ok, {@kid, public_key, BoundedAuthorityReportAdapter.VersionedCustodian.purposes(), seed}}
     end
 
     def sign_calls, do: Process.get(@counter) || 0

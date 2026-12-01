@@ -3,12 +3,36 @@
 Per-version notes, newest first. For the protocol package's own release notes, see its
 CHANGELOG; this page covers THIS library's releases.
 
-## Unreleased
+## 2.0
 
 Report signing returns `:holder_key_mismatch` when the handle's key differs from the
 grant's holder and `:grant_window_mismatch` when the proof's issue time is outside
 `[nbf, exp)`. Handle both errors as invalid input. For offline signing, set
 `:issued_at` to the intended issue time and use a grant valid at that time.
+
+Set the adapter dependency to `~> 2.0` and update the lock. Migrate each custodian module
+before enabling the new package.
+
+1. Replace `public_key/1`, `thumbprint/1`, `key_identity/1` and `signing_identity/1` with
+   the required `key_snapshot/1`. Return `{:ok, {key_id, public_key, purposes, reference}}`
+   from one provider version. With a 1.5 snapshot, add the version's purpose list before
+   the reference. Use `public_key_thumbprint/1` on the public key when needed.
+2. Replace `sign/2` with `sign(purpose, message, reference)`. Resolve the exact version,
+   verify its allowed purpose list and require `Custody.purpose(message) == {:ok, purpose}`
+   before using the key. Refuse if the referenced version is unavailable. Use an opaque
+   reference and keep private bytes in custody.
+3. Configure the purposes at custody. Migrate issuer keys to `:grant` and holder keys to
+   `:holder_proof` or `:loopback_proof` as appropriate. Grant purpose approval alone
+   carries no independent issuer trust. Ed25519 grant signing still supports the optional
+   independently trusted role attestation.
+4. Use `sign_action_approval/3` for `bap-action-approval/1` on both suites. The ordinary
+   content assertion signers return `{:error, :invalid_content_assertion}` for this profile.
+5. Run the doctor against the production handle. `--live` makes signing calls only if
+   the version allows `:diagnostic_probe`. A bad probe signature or a failure to
+   explicitly refuse relabelled bytes is fatal.
+
+The [custody guide](key-custody.md#signing-purposes) lists the purposes and the
+language-neutral signing rule. The protocol credential bytes are unchanged.
 
 ## 1.5.1
 
@@ -303,7 +327,7 @@ took effect with 1.0.0.
 
 ## Stability contract
 
-This is the 1.0 contract, in force from the 1.0.0 release. A breaking change to anything below
+These are the public contracts in 2.0. A breaking change to anything below
 requires a major version:
 
 - The six major-1 signing functions and their return shapes:
@@ -313,18 +337,20 @@ requires a major version:
   `sign_grant/3` → `{:ok, %{grant: binary}}`,
   `sign_key_transition/3` → `{:ok, %{key_transition: binary}}`,
   `sign_content_assertion/3` → `{:ok, %{content_assertion: binary}}`,
-  the four `BoundedAuthorityReportAdapter.V3` functions with the same return shapes as
+  `sign_action_approval/3` → `{:ok, %{record: binary, content_assertion: binary}}`,
+  the six `BoundedAuthorityReportAdapter.V3` functions with the same return shapes as
   their major-1 namesakes, and their `@spec` input maps (`report()`,
   `local_loopback_report()`, `anchor_input()`, `grant_input()`, `transition_input()`,
   `content_assertion_input()` and the options maps).
 - `BoundedAuthorityReportAdapter.public_key_thumbprint/1` and its return shape.
+- `BoundedAuthorityReportAdapter.Custody.purpose/1` and the closed purpose set.
 - The closed error sets: `sign_error/0`, `anchor_sign_error/0`, `grant_sign_error/0`,
   `transition_sign_error/0` and `content_assertion_sign_error/0`, and `V3`'s matching
   types, including the fixed `{:producer_error, :invalid}` tuple shape (the
-  local-loopback entry point shares `sign_error/0`).
-- The key-handle behavior: `sign/2`, `public_key/1`, `thumbprint/1`, `key_identity/1`,
-  `signing_identity/1` and their `{:ok, _} | {:error, _}` contracts. The adapter calls
-  them in the caller's process, with no timeout of its own.
+  local-loopback entry point shares `sign_error/0`). Action approvals on both suites use
+  `action_approval_sign_error/0`.
+- The key-handle behavior uses the two required callbacks above in 2.0. The adapter
+  calls them in the caller's process and the handle owns its timeout.
 - The telemetry surface: the two event names
   (`[:bounded_authority_report_adapter, :sign, :start]` and `[..., :stop]`), their
   measurement keys (`count`, `duration`), the closed metadata (`object` on both,
@@ -340,10 +366,9 @@ requires a major version:
   `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/4` and
   `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.shape_report/3`. Frozen: both `check`
   functions return a map with exactly the keys
-  `:fatals` and `:advisories`, each a list of strings; which findings are fatal and which
-  are advisory (as the task's documentation lists them); and `shape_report` returning a
-  string for a valid key of the requested shape and `nil` otherwise. Not frozen: the
-  English text of each finding. Match on the classification, not the words. The
+  `:fatals` and `:advisories`, each a list of strings. `shape_report/3` returns a string
+  for a valid key of the requested shape and `nil` otherwise. Match on the finding
+  classification. Use the 2.0 migration above for the new live probe. The
   `mix bounded_authority_report_adapter.doctor` task's flags (`--handle`, `--ref`,
   `--live`, `--major`) and its exit status (non-zero when a fatal finding exists or an
   argument is invalid, zero otherwise) are frozen too.

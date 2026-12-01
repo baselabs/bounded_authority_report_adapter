@@ -69,8 +69,8 @@ defmodule BoundedAuthorityReportAdapter.ReportPreflightTest do
 
   defp fixture(signer, entry_point, operation_module) do
     {issuer, holder, other_holder, signed?} = handles(signer)
-    {holder_module, holder_keypair} = holder
-    {:ok, thumbprint} = holder_module.thumbprint(holder_keypair)
+    {_holder_module, holder_keypair} = holder
+    {:ok, thumbprint} = Adapter.public_key_thumbprint(elem(holder_keypair, 0))
 
     assert {:ok, %{grant: grant}} =
              signer.sign_grant(

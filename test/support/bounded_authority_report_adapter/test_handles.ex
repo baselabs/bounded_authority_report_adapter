@@ -8,603 +8,357 @@ defmodule BoundedAuthorityReportAdapter.TestHandles do
   in some `mix test` orderings (function_exported? returned false even though
   the module compiled), which made the WrongKeyHandle test flake.
 
-  The RA1 handles (CountingKeyHandle, CapturingKeyHandle, etc.) implement only
-  the proof-required callbacks. The RA4 anchor handles additionally implement
-  `key_identity/1` (the optional callback `sign_anchor/3` resolves into the signed
-  anchor header).
   """
 end
 
 defmodule CountingKeyHandle do
-  @moduledoc "Counts sign/2 calls: the C1 tripwire (asserts exactly one signing call)."
+  @moduledoc "Counts sign/3 calls: the C1 tripwire (asserts exactly one signing call)."
   @behaviour BoundedAuthorityReportAdapter
 
   @key {__MODULE__, :sign_count}
 
   @impl true
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     Process.put(@key, (Process.get(@key) || 0) + 1)
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
   end
 
   @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"fixture-key", public_key, [:holder_proof, :loopback_proof], reference}}
 
   def sign_call_count, do: Process.get(@key) || 0
 end
 
 defmodule CapturingKeyHandle do
-  @moduledoc "Captures the message handed to sign/2: the no-canonical-bytes-fork tripwire."
+  @moduledoc "Captures the message handed to sign/3: the no-canonical-bytes-fork tripwire."
   @behaviour BoundedAuthorityReportAdapter
 
   @key {__MODULE__, :message}
 
   @impl true
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     Process.put(@key, message)
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
   end
 
   @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"fixture-key", public_key, [:holder_proof, :loopback_proof], reference}}
 
   def captured_message, do: Process.get(@key)
 end
 
 defmodule FailingKeyHandle do
-  @moduledoc "A key-handle whose sign/2 always fails: exercises the :signing_failed path."
+  @moduledoc "A key-handle whose sign/3 always fails: exercises the :signing_failed path."
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def sign(_message, _handle), do: {:error, :always_fails}
+  def sign(_purpose, _message, _handle), do: {:error, :always_fails}
 
   @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"fixture-key", public_key, [:holder_proof, :loopback_proof], reference}}
 end
 
 defmodule BadContractHandle do
-  @moduledoc """
-  A key-handle whose sign/2 violates the {:ok,_}|{:error,_} contract (returns :ok).
-  Cross-vendor closeout finding: sign_via_handle/2 was non-total; a non-tuple
-  return raised CaseClauseError. The catch-all now maps it to :signing_failed.
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
 
   # The contract violation IS this fixture's purpose: suppress the dialyzer
   # callback mismatch for this one module, narrowly, so the dialyzer gate
   # stays zero-warning without weakening the fixture.
-  @dialyzer {:nowarn_function, sign: 2}
+  @dialyzer {:nowarn_function, sign: 3}
 
   @impl true
-  def sign(_message, _handle), do: :ok
+  def sign(_purpose, _message, _handle), do: :ok
 
   @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"fixture-key", public_key, [:holder_proof, :loopback_proof], reference}}
 end
 
 defmodule ShortKeyHandle do
-  @moduledoc """
-  A key-handle whose public_key/1 returns a short (non-32-byte) key.
-  Cross-vendor closeout finding: a short key passed the is_binary guard then
-  failed downstream as {:producer_error, :invalid}. The guard now requires 32
-  bytes, so this fails fast as :invalid_key_handle.
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def sign(_message, _handle), do: {:error, :unused}
+  def sign(_purpose, _message, _handle), do: {:error, :unused}
 
   @impl true
-  def public_key(_handle), do: {:ok, <<0::16>>}
-
-  @impl true
-  def thumbprint(_handle), do: {:ok, <<0::256>>}
+  def key_snapshot(reference),
+    do: {:ok, {"fixture-key", <<0::16>>, [:holder_proof, :loopback_proof], reference}}
 end
 
 defmodule ExitingKeyHandle do
-  @moduledoc """
-  A key-handle whose public_key/1 calls exit/1 (simulating a GenServer.call
-  timeout in a production HSM/key-server callback). Cross-vendor round 2
-  blocking finding: rescue did not catch exits, so this crashed the caller.
-  The catch clauses now contain it -> :invalid_key_handle.
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def sign(_message, _handle), do: exit(:simulated_hsm_timeout)
+  def sign(_purpose, _message, _handle), do: exit(:simulated_hsm_timeout)
 
   @impl true
-  def public_key(_handle), do: exit(:simulated_hsm_timeout)
-
-  @impl true
-  def thumbprint(_handle), do: {:ok, <<0::256>>}
+  def key_snapshot(_handle), do: exit(:simulated_hsm_timeout)
 end
 
 defmodule WrongKeyHandle do
-  @moduledoc """
-  A key-handle whose public_key/1 returns key A but whose sign/2 signs with a
-  DIFFERENT key B (a rotation/misconfiguration race). Cross-vendor round 2
-  should-fix finding: the adapter validated only 64-byte length, not that the
-  signature verifies against the resolved public key. The adapter now verifies
-  the signature against the public key -> :signing_failed.
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"fixture-key", public_key, [:holder_proof, :loopback_proof], reference}}
 
   @impl true
-  def sign(message, _handle) do
+  def sign(_purpose, message, _handle) do
     {_other_pub, other_priv} = :crypto.generate_key(:eddsa, :ed25519, <<99::256>>)
     {:ok, :crypto.sign(:eddsa, :none, message, [other_priv, :ed25519])}
   end
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
 end
 
-# ---------------------------------------------------------------------------
-# RA4 anchor handles: implement key_identity/1 (the optional callback sign_anchor/3
-# places in the signed header). key_id is pinned to the same constant RawKey
-# uses so the anchor round-trip can build the matching HistoricalPublicKey.
-# ---------------------------------------------------------------------------
-
 defmodule AnchorCapturingKeyHandle do
-  @moduledoc """
-  Captures the message handed to sign/2: the no-canonical-bytes-fork tripwire
-  for sign_anchor/3. Implements key_identity/1 so sign_anchor reaches sign/2.
-  """
+  @moduledoc false
   @key {__MODULE__, :message}
 
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     Process.put(@key, message)
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
   end
 
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
-
-  def key_identity({public_key, _private_key}), do: {:ok, {"test-anchor-key-001", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"test-anchor-key-001", public_key, [:chain_anchor], reference}}
 
   def captured_message, do: Process.get(@key)
 end
 
 defmodule AnchorWrongKeyHandle do
-  @moduledoc """
-  key_identity/1 + public_key/1 return key A's material, but sign/2 signs with a
-  DIFFERENT key B (a rotation/misconfiguration race). The verify_signature
-  guard in the shared signing tail must reject this -> :signing_failed.
-  """
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
+  @moduledoc false
 
-  def sign(message, _handle) do
+  def sign(_purpose, message, _handle) do
     {_other_pub, other_priv} = :crypto.generate_key(:eddsa, :ed25519, <<77::256>>)
     {:ok, :crypto.sign(:eddsa, :none, message, [other_priv, :ed25519])}
   end
 
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
-
-  def key_identity({public_key, _private_key}), do: {:ok, {"test-anchor-key-001", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"test-anchor-key-001", public_key, [:chain_anchor], reference}}
 end
 
 defmodule AnchorExitingKeyHandle do
-  @moduledoc """
-  key_identity/1 calls exit/1 (a simulated HSM/key-server timeout). safe_callback's
-  catch clause must contain it -> :invalid_key_handle, not a crash.
-  """
-  def public_key({_public_key, _private_key}), do: exit(:simulated_hsm_timeout)
-  def sign(_message, _handle), do: exit(:simulated_hsm_timeout)
-  def thumbprint(_handle), do: {:ok, <<0::256>>}
-  def key_identity(_handle), do: exit(:simulated_hsm_timeout)
+  @moduledoc false
+
+  def sign(_purpose, _message, _handle), do: exit(:simulated_hsm_timeout)
+
+  def key_snapshot(_handle), do: exit(:simulated_hsm_timeout)
 end
 
 defmodule AnchorFailingKeyHandle do
-  @moduledoc """
-  key_identity/1 + public_key/1 succeed; sign/2 returns {:error, _} -> :signing_failed.
-  """
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
+  @moduledoc false
 
-  def sign(_message, _handle), do: {:error, :always_fails}
+  def sign(_purpose, _message, _handle), do: {:error, :always_fails}
 
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
-
-  def key_identity({public_key, _private_key}), do: {:ok, {"test-anchor-key-001", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"test-anchor-key-001", public_key, [:chain_anchor], reference}}
 end
 
 defmodule RacingKeyIdentityHandle do
-  @moduledoc """
-  Defense-in-depth tripwire for the atomic `key_identity/1` snapshot.
-  `key_identity/1` returns a consistent `{key_id, pub_a}` snapshot, then flips
-  internal state so `sign/2` signs with key-b (a simulated post-snapshot
-  rotation). The atomic snapshot means `key_id`+`public_key` cannot drift apart;
-  the `verify_signature` guard catches the `sign/2`-vs-snapshot mismatch ->
-  `:signing_failed`. Separate identity callbacks cannot protect against this
-  rotation race; the signature self-check catches it at sign time.
-
-  The handle term is an `Agent` pid whose state is
-  `%{key_id:, pub_a:, priv_a:, priv_b:, rotated:}`.
-  """
-  def key_identity(pid) do
-    Agent.get_and_update(pid, fn s -> {{:ok, {s.key_id, s.pub_a}}, %{s | rotated: true}} end)
+  @moduledoc false
+  def key_snapshot(pid) do
+    Agent.get_and_update(pid, fn s ->
+      {{:ok, {s.key_id, s.pub_a, [:chain_anchor], pid}}, %{s | rotated: true}}
+    end)
   end
 
-  def sign(message, pid) do
+  def sign(_purpose, message, pid) do
     priv = Agent.get(pid, fn s -> if s.rotated, do: s.priv_b, else: s.priv_a end)
     {:ok, :crypto.sign(:eddsa, :none, message, [priv, :ed25519])}
   end
-
-  def public_key(_pid), do: {:ok, <<0::256>>}
-  def thumbprint(_pid), do: {:ok, <<0::256>>}
 end
 
-# ---------------------------------------------------------------------------
-# RA8 transition handles: like the anchor handles, they implement key_identity/1
-# (the optional callback sign_key_transition/3 resolves as the atomic {key_id,
-# public_key} snapshot). Role-agnostic: NO signing_identity/1 (the transition is a
-# historical-key operation, not a role-gated one: see ADR-0009). RawKey (the holder/
-# anchor reference) already implements key_identity/1 -> {"test-anchor-key-001", pub},
-# so it is the happy-path transition handle; the modules below exercise the failure /
-# tripwire paths (wrong-key, capturing, exit, atomic-snapshot drift).
-# ---------------------------------------------------------------------------
-
 defmodule TransitionCapturingKeyHandle do
-  @moduledoc """
-  Captures the message handed to sign/2: the no-canonical-bytes-fork tripwire for
-  sign_key_transition/3. Implements key_identity/1 so sign_key_transition reaches sign/2.
-  """
+  @moduledoc false
   @key {__MODULE__, :message}
 
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     Process.put(@key, message)
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
   end
 
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
-
-  def key_identity({public_key, _private_key}), do: {:ok, {"test-anchor-key-001", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"test-anchor-key-001", public_key, [:key_transition], reference}}
 
   def captured_message, do: Process.get(@key)
 end
 
 defmodule TransitionWrongKeyHandle do
-  @moduledoc """
-  key_identity/1 returns the handle's pub A; sign/2 signs with a DIFFERENT key B (a
-  rotation/misconfiguration race). The verify_signature guard in the shared tail must
-  reject this -> :signing_failed (the mirror of AnchorWrongKeyHandle).
-  """
+  @moduledoc false
 
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  def sign(message, _handle) do
+  def sign(_purpose, message, _handle) do
     {_other_pub, other_priv} = :crypto.generate_key(:eddsa, :ed25519, <<88::256>>)
     {:ok, :crypto.sign(:eddsa, :none, message, [other_priv, :ed25519])}
   end
 
-  def key_identity({public_key, _private_key}), do: {:ok, {"test-anchor-key-001", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"test-anchor-key-001", public_key, [:key_transition], reference}}
 end
 
 defmodule TransitionExitingKeyHandle do
-  @moduledoc """
-  key_identity/1 calls exit/1 (a simulated HSM/key-server timeout). safe_callback's
-  catch clause must contain it -> :invalid_key_handle, not a crash (mirror of
-  AnchorExitingKeyHandle).
-  """
-  def public_key({_public_key, _private_key}), do: exit(:simulated_hsm_timeout)
-  def sign(_message, _handle), do: exit(:simulated_hsm_timeout)
-  def key_identity(_handle), do: exit(:simulated_hsm_timeout)
+  @moduledoc false
+
+  def sign(_purpose, _message, _handle), do: exit(:simulated_hsm_timeout)
+  def key_snapshot(_handle), do: exit(:simulated_hsm_timeout)
 end
 
 defmodule TransitionRacingKeyIdentityHandle do
-  @moduledoc """
-  Defense-in-depth tripwire for the atomic `key_identity/1` snapshot (the transition
-  analogue of RacingKeyIdentityHandle). `key_identity/1` returns a consistent
-  `{key_id, pub_a}` snapshot, then flips internal state so `sign/2` signs with priv_b
-  (a simulated post-snapshot rotation). The atomic snapshot means key_id+public_key
-  cannot drift apart; the `verify_signature` guard catches the sign/2-vs-snapshot
-  mismatch -> `:signing_failed`.
-
-  The handle term is an `Agent` pid whose state is
-  `%{key_id:, pub_a:, priv_a:, priv_b:, rotated:}`.
-  """
-  def key_identity(pid) do
-    Agent.get_and_update(pid, fn s -> {{:ok, {s.key_id, s.pub_a}}, %{s | rotated: true}} end)
+  @moduledoc false
+  def key_snapshot(pid) do
+    Agent.get_and_update(pid, fn s ->
+      {{:ok, {s.key_id, s.pub_a, [:key_transition], pid}}, %{s | rotated: true}}
+    end)
   end
 
-  def sign(message, pid) do
+  def sign(_purpose, message, pid) do
     priv = Agent.get(pid, fn s -> if s.rotated, do: s.priv_b, else: s.priv_a end)
     {:ok, :crypto.sign(:eddsa, :none, message, [priv, :ed25519])}
   end
-
-  def public_key(_pid), do: {:ok, <<0::256>>}
-  def thumbprint(_pid), do: {:ok, <<0::256>>}
 end
 
-# ---------------------------------------------------------------------------
-# RA7 grant handles: implement signing_identity/1 (the optional callback sign_grant/3
-# resolves as the atomic {role, key_id, public_key} snapshot + the C1 role gate).
-# GrantIssuerHandle is the issuer-role reference; the others exercise the failure /
-# tripwire paths (holder-role rejection, roleless rejection, atomic-snapshot drift,
-# wrong-key, capturing, exit/throw, sign/2 failure). The issuer kid is pinned to
-# "issuer-2026-07" so the round-trip can build the matching TrustedIssuer.
-# ---------------------------------------------------------------------------
-
 defmodule GrantIssuerHandle do
-  @moduledoc "The issuer-role handle for sign_grant tests: signing_identity/1 -> {:issuer, 'issuer-2026-07', pub}."
+  @moduledoc "Grant custody with the fixed issuer key id."
   @behaviour BoundedAuthorityReportAdapter
 
   @issuer_kid "issuer-2026-07"
 
   @impl true
-  def signing_identity({public_key, _private_key}), do: {:ok, {:issuer, @issuer_kid, public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {@issuer_kid, public_key, [:grant], reference}}
 
   @impl true
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
-  end
-
-  @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
   end
 
   def issuer_kid, do: @issuer_kid
 end
 
 defmodule GrantHolderCountingHandle do
-  @moduledoc """
-  The C1 tripwire for sign_grant: signing_identity/1 -> {:holder, ...}, and sign/2
-  counts calls. sign_grant MUST reject a :holder handle BEFORE sign/2, so
-  sign_call_count/0 stays 0. (The mirror of sign_report's CountingKeyHandle, which
-  asserts sign/2 is called exactly once: pointed the other way.)
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
   @key {__MODULE__, :sign_count}
 
   @impl true
-  def signing_identity({public_key, _private_key}),
-    do: {:ok, {:holder, "holder-test", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"holder-test", public_key, [:holder_proof], reference}}
 
   @impl true
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     Process.put(@key, (Process.get(@key) || 0) + 1)
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
-  end
-
-  @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
   end
 
   def sign_call_count, do: Process.get(@key) || 0
 end
 
 defmodule GrantIssuerCountingHandle do
-  @moduledoc """
-  The RA11 tripwire for the role-attestation gate: an ISSUER-role handle whose sign/2 counts
-  calls. When the BA-attestation gate rejects (holder-role attestation, foreign subject
-  binding, wrong trust-root, expired window), sign_grant MUST fail BEFORE sign/2.
-  sign_call_count/0 stays 0. (The issuer-role mirror of GrantHolderCountingHandle.)
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
   @key {__MODULE__, :sign_count}
   @issuer_kid "issuer-2026-07"
 
   @impl true
-  def signing_identity({public_key, _private_key}),
-    do: {:ok, {:issuer, @issuer_kid, public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {@issuer_kid, public_key, [:grant], reference}}
 
   @impl true
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     Process.put(@key, (Process.get(@key) || 0) + 1)
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
-  end
-
-  @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
   end
 
   def sign_call_count, do: Process.get(@key) || 0
 end
 
 defmodule GrantRolelessHandle do
-  @moduledoc """
-  The roleless tripwire: implements sign/2 + public_key/1 + thumbprint/1 +
-  key_identity/1 but OMITS signing_identity/1. sign_grant must reject it as
-  :invalid_key_handle (the UndefinedFunctionError from apply/3 is caught by
-  safe_callback). key_identity/1 is included to prove the rejection is
-  role-specific (signing_identity absent), not key-identity-specific.
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
   end
 
   @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"roleless-test", public_key, [:chain_anchor], reference}}
 
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
-
-  @impl true
-  def key_identity({public_key, _private_key}), do: {:ok, {"roleless-test", public_key}}
-
-  # Deliberately NO signing_identity/1.
+  # The key allows anchors only.
 end
 
 defmodule GrantCapturingKeyHandle do
-  @moduledoc "Captures the sign/2 message: the no-canonical-bytes-fork tripwire for sign_grant."
+  @moduledoc "Captures the sign/3 message: the no-canonical-bytes-fork tripwire for sign_grant."
   @behaviour BoundedAuthorityReportAdapter
   @key {__MODULE__, :message}
 
   @impl true
-  def signing_identity({public_key, _private_key}),
-    do: {:ok, {:issuer, "issuer-2026-07", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"issuer-2026-07", public_key, [:grant], reference}}
 
   @impl true
-  def sign(message, {_public_key, private_key}) do
+  def sign(_purpose, message, {_public_key, private_key}) do
     Process.put(@key, message)
     {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
-  end
-
-  @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
   end
 
   def captured_message, do: Process.get(@key)
 end
 
 defmodule GrantWrongKeyHandle do
-  @moduledoc """
-  signing_identity/1 returns the handle's pub A; sign/2 signs with a DIFFERENT key B.
-  The verify_signature guard in the shared tail catches the sign/2-vs-snapshot mismatch
-  -> :signing_failed.
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def signing_identity({public_key, _private_key}),
-    do: {:ok, {:issuer, "issuer-2026-07", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"issuer-2026-07", public_key, [:grant], reference}}
 
   @impl true
-  def sign(message, _handle) do
+  def sign(_purpose, message, _handle) do
     {_other_pub, other_priv} = :crypto.generate_key(:eddsa, :ed25519, <<99::256>>)
     {:ok, :crypto.sign(:eddsa, :none, message, [other_priv, :ed25519])}
-  end
-
-  @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
   end
 end
 
 defmodule GrantRacingIdentityHandle do
-  @moduledoc """
-  The atomic-snapshot drift tripwire for sign_grant (the design-adversarial TOCTOU fix).
-  signing_identity/1 returns a consistent {:issuer, kid_a, pub_a} snapshot, then flips
-  internal state so sign/2 signs with priv_b (a simulated post-snapshot rotation). The
-  atomic snapshot means role+kid+pub cannot drift apart; the verify_signature guard
-  catches the sign/2-vs-snapshot mismatch -> :signing_failed, never a silent false-success.
-  The handle term is an Agent pid whose state is %{kid:, pub_a:, priv_a:, priv_b:, rotated:}.
-  """
-  def signing_identity(pid) do
-    Agent.get_and_update(pid, fn s -> {{:ok, {:issuer, s.kid, s.pub_a}}, %{s | rotated: true}} end)
+  @moduledoc false
+  def key_snapshot(pid) do
+    Agent.get_and_update(pid, fn s ->
+      {{:ok, {s.kid, s.pub_a, [:grant], pid}}, %{s | rotated: true}}
+    end)
   end
 
-  def sign(message, pid) do
+  def sign(_purpose, message, pid) do
     priv = Agent.get(pid, fn s -> if s.rotated, do: s.priv_b, else: s.priv_a end)
     {:ok, :crypto.sign(:eddsa, :none, message, [priv, :ed25519])}
   end
-
-  def public_key(_pid), do: {:ok, <<0::256>>}
-  def thumbprint(_pid), do: {:ok, <<0::256>>}
 end
 
 defmodule GrantExitingHandle do
-  @moduledoc """
-  signing_identity/1 calls exit/1 (simulated HSM/key-server timeout). safe_callback's
-  catch clause must contain it -> :invalid_key_handle, not a crash.
-  """
+  @moduledoc false
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def signing_identity(_handle), do: exit(:simulated_hsm_timeout)
+  def key_snapshot(_handle), do: exit(:simulated_hsm_timeout)
 
   @impl true
-  def sign(_message, _handle), do: exit(:simulated_hsm_timeout)
-
-  @impl true
-  def public_key(_handle), do: {:ok, <<0::256>>}
-
-  @impl true
-  def thumbprint(_handle), do: {:ok, <<0::256>>}
+  def sign(_purpose, _message, _handle), do: exit(:simulated_hsm_timeout)
 end
 
 defmodule GrantFailingKeyHandle do
-  @moduledoc "signing_identity/1 + public_key/1 succeed; sign/2 -> {:error, _} -> :signing_failed."
+  @moduledoc "key_snapshot/1 succeeds; sign/3 -> {:error, _} -> :signing_failed."
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def signing_identity({public_key, _private_key}),
-    do: {:ok, {:issuer, "issuer-2026-07", public_key}}
+  def key_snapshot({public_key, _private_key} = reference),
+    do: {:ok, {"issuer-2026-07", public_key, [:grant], reference}}
 
   @impl true
-  def sign(_message, _handle), do: {:error, :always_fails}
-
-  @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-
-  @impl true
-  def thumbprint({public_key, _private_key}) do
-    raw = BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public_key)
-    {:ok, raw}
-  end
+  def sign(_purpose, _message, _handle), do: {:error, :always_fails}
 end

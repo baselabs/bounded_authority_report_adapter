@@ -3,8 +3,8 @@
 | Task | Entry point / requirement |
 |---|---|
 | Sign holder request | `BoundedAuthorityReportAdapter.sign_report/3`; preserve grant, return grant and proof. |
-| Sign issuer grant | `BoundedAuthorityReportAdapter.sign_grant/3`; `signing_identity/1` declares issuer. |
-| Sign anchor / rotation | `sign_anchor/3` / `sign_key_transition/3`; immutable `key_identity/1`. |
+| Sign issuer grant | `BoundedAuthorityReportAdapter.sign_grant/3`; the snapshot allows `:grant`. |
+| Sign anchor / rotation | `sign_anchor/3` / `sign_key_transition/3`; immutable `key_snapshot/1`. |
 | Sign content | `sign_content_assertion/3`; exact content digest, explicit profile and lineage. |
 | Use ES256 | Explicit `BoundedAuthorityReportAdapter.V3` module; raw 64-byte signature. |
 | Use loopback | Explicit `sign_local_loopback_report/3`; mandatory server challenge. |

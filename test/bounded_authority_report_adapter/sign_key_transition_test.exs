@@ -6,7 +6,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   `BoundedAuthorityProtocol.V1.verify_key_transition/4`.
 
   Role-agnostic (mirrors `sign_anchor/3`, NOT `sign_grant/3`): the current key's identity
-  is resolved atomically via `key_identity/1`; there is NO issuer-role gate (a transition
+  is resolved atomically via `key_snapshot/1`; there is NO issuer-role gate (a transition
   is a historical-key operation, verified via `HistoricalPublicKey`). See ADR-0009.
 
   ## Mutation-proven
@@ -24,7 +24,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   # windows span this instant for both the current (retiring) + next (successor) keys.
   @now 1_750_000_000
 
-  # RawKey.key_identity/1 returns this kid; the signed header `kid` is the current_key_id.
+  # RawKey.key_snapshot/1 returns this kid; the signed header `kid` is the current_key_id.
   @current_kid "test-anchor-key-001"
   @next_kid "next-key-2026-08"
 
@@ -105,8 +105,8 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
     # two tests go RED: the wrong-key signature would assemble as {:ok, _} instead of
     # {:error, :signing_failed}.
 
-    test "a handle signing with a different key than its key_identity snapshot is rejected" do
-      # TransitionWrongKeyHandle: key_identity/1 returns the handle's pub A; sign/2 signs
+    test "a handle signing with a different key than its key snapshot is rejected" do
+      # TransitionWrongKeyHandle: key_snapshot/1 returns the handle's pub A; sign/3 signs
       # with a different key B. verify_signature catches the mismatch -> :signing_failed.
       {current_pub, current_priv} = current_keypair()
 
@@ -118,10 +118,10 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
                )
     end
 
-    test "a post-snapshot sign/2 key swap is caught (the atomic-snapshot tripwire)" do
-      # TransitionRacingKeyIdentityHandle: key_identity/1 returns {kid, pub_a}, then flips
-      # state so sign/2 signs with priv_b. The atomic snapshot means kid+pub cannot drift;
-      # verify_signature catches the sign/2-vs-snapshot mismatch -> :signing_failed.
+    test "a post-snapshot sign/3 key swap is caught (the atomic-snapshot tripwire)" do
+      # TransitionRacingKeyIdentityHandle: key_snapshot/1 returns {kid, pub_a}, then flips
+      # state so sign/3 signs with priv_b. The atomic snapshot means kid+pub cannot drift;
+      # verify_signature catches the sign/3-vs-snapshot mismatch -> :signing_failed.
       {pub_a, priv_a} = current_keypair()
       {_pub_b, priv_b} = ed25519(<<4::256>>)
 
@@ -140,7 +140,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   end
 
   describe "no canonical-bytes fork (the adapter signs exactly BAP's bytes)" do
-    test "the message handed to sign/2 equals key_transition_signing_input's output" do
+    test "the message handed to sign/3 equals key_transition_signing_input's output" do
       {current_pub, _current_priv} = current_keypair()
       handle = {TransitionCapturingKeyHandle, current_keypair()}
       transition_input = build_transition_input()
@@ -221,7 +221,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   end
 
   describe "the key-handle contract" do
-    test "a handle that exits in key_identity/1 is :invalid_key_handle (not a crash)" do
+    test "a handle that exits in key_snapshot/1 is :invalid_key_handle (not a crash)" do
       assert {:error, :invalid_key_handle} =
                BoundedAuthorityReportAdapter.sign_key_transition(
                  build_transition_input(),
@@ -230,9 +230,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
                )
     end
 
-    test "a roleless handle (no key_identity/1) is :invalid_key_handle" do
-      # CountingKeyHandle implements sign/2 + public_key/1 + thumbprint/1 but NOT
-      # key_identity/1. The UndefinedFunctionError from apply/3 is caught by safe_callback.
+    test "a proof-only key without :key_transition is :invalid_key_handle" do
       assert {:error, :invalid_key_handle} =
                BoundedAuthorityReportAdapter.sign_key_transition(
                  build_transition_input(),

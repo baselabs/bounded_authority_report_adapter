@@ -22,8 +22,9 @@ the service's replay protection.
 ## 2. What this adapter does
 
 The root module signs holder proofs, local-loopback proofs, grants, boundary anchors,
-key transitions and content assertions with Ed25519 keys. `BoundedAuthorityReportAdapter.V3`
-signs the four standard objects with P-256 keys and ES256. Each function documents its
+key transitions, content assertions and action approvals with Ed25519 keys.
+`BoundedAuthorityReportAdapter.V3` signs the same objects with P-256 keys and ES256 except
+for the Ed25519 loopback profile. Each function documents its
 fields, options, key-handle callbacks, result and closed errors.
 
 For a request envelope, `sign_report/3`:
@@ -38,7 +39,8 @@ For a request envelope, `sign_report/3`:
 6. Returns the unchanged grant and the new proof.
 
 Grant signing is a separate issuer-side operation, `sign_grant/3`, whose handle must
-declare the `:issuer` role through `signing_identity/1`. It can additionally require an
+allow `:grant` on the immutable version returned by `key_snapshot/1`. Custody checks
+allowed purposes against the exact message on every path. Grant signing can require an
 Ed25519 role attestation. Content assertions bind content digests and context without
 granting authority or interpreting the content.
 

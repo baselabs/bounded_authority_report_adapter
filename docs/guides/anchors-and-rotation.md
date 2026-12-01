@@ -10,15 +10,15 @@ A key transition is the retiring key's signed statement that names its successor
 with the retiring key's handle before you switch; a verifier that trusts the retiring key
 then learns the next one from the transition, through
 `BoundedAuthorityProtocol.V1.verify_key_transition/4`, instead of from a side channel.
-Both key ids come from the handles' `key_identity/1`, so the statement names exactly the
+Both key ids come from the handles' `key_snapshot/1`, so the statement names exactly the
 keys in your key store.
 
 ```elixir
 retiring = {MyApp.DevKey, {:holder, "audit-chain-key-1"}}
-{:ok, {retiring_key_id, retiring_public_key}} = MyApp.DevKey.key_identity(elem(retiring, 1))
+{:ok, {retiring_key_id, retiring_public_key, _, _}} = MyApp.DevKey.key_snapshot(elem(retiring, 1))
 
-{:ok, {next_key_id, next_public_key}} =
-  MyApp.DevKey.key_identity({:holder, "audit-chain-key-2"})
+{:ok, {next_key_id, next_public_key, _, _}} =
+  MyApp.DevKey.key_snapshot({:holder, "audit-chain-key-2"})
 
 transition = %{
   transition_id: "urn:example:transition:audit-chain-2",

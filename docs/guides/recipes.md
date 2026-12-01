@@ -54,13 +54,12 @@ defmodule MyApp.SwappedKey do
   @behaviour BoundedAuthorityReportAdapter
 
   @impl true
-  def sign(message, name), do: MyApp.DevKey.sign(message, {:holder, name <> "-old"})
+  def key_snapshot(name), do: MyApp.DevKey.key_snapshot({:holder, name})
 
   @impl true
-  def public_key(name), do: MyApp.DevKey.public_key({:holder, name})
+  def sign(purpose, message, {:holder, name}),
+    do: MyApp.DevKey.sign(purpose, message, {:holder, name <> "-old"})
 
-  @impl true
-  def thumbprint(name), do: MyApp.DevKey.thumbprint({:holder, name})
 end
 
 :ok = MyApp.CustodyAlarm.attach(self())

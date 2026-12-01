@@ -114,10 +114,10 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
 
   describe "C1 enforcement: the adapter signs ONLY the proof (never the grant)" do
     # The protected mutation: if the adapter reverted to signing the grant too,
-    # sign/2 would be called twice (once for grant, once for proof). This test
-    # counts sign/2 calls and asserts exactly ONE. A regression that re-signs
+    # sign/3 would be called twice (once for grant, once for proof). This test
+    # counts sign/3 calls and asserts exactly ONE. A regression that re-signs
     # the grant makes this go red.
-    test "sign/2 is called exactly once (for the proof), never for the grant" do
+    test "sign/3 is called exactly once (for the proof), never for the grant" do
       report = build_report()
       counting_handle = {CountingKeyHandle, TestKeys.holder_keypair()}
 
@@ -134,11 +134,11 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
 
   describe "key-never-leaves + no-canonical-bytes-fork" do
     # The protected mutation (no-fork): if the adapter hand-built the JWS message
-    # instead of calling V1.proof_signing_input, the message handed to sign/2
+    # instead of calling V1.proof_signing_input, the message handed to sign/3
     # would NOT equal V1.proof_signing_input(proof, %{}).message. This test
     # captures the message and re-derives the expected input from the same proof
     # to assert byte-equality.
-    test "sign/2 receives exactly V1.proof_signing_input(proof).message (no canonical-bytes fork)" do
+    test "sign/3 receives exactly V1.proof_signing_input(proof).message (no canonical-bytes fork)" do
       report = build_report()
       {holder_pub, _} = TestKeys.holder_keypair()
       capture_handle = {CapturingKeyHandle, TestKeys.holder_keypair()}
@@ -201,10 +201,10 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
                BoundedAuthorityReportAdapter.sign_report(report, {NonexistentModule, :x}, %{})
     end
 
-    test "sign/2 returning {:error, _} yields {:error, :signing_failed}" do
+    test "sign/3 returning {:error, _} yields {:error, :signing_failed}" do
       report = build_report()
-      # FailingKeyHandle.public_key/1 needs a real keypair handle to succeed
-      # (so the adapter reaches sign/2, which then fails).
+      # FailingKeyHandle.key_snapshot/1 needs a real keypair handle to succeed
+      # (so the adapter reaches sign/3, which then fails).
       failing_handle = {FailingKeyHandle, TestKeys.holder_keypair()}
 
       assert {:error, :signing_failed} =
@@ -221,10 +221,10 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
     end
 
     # Regression: sign_via_handle/2's case
-    # was non-total: a sign/2 returning :ok / nil / a bare binary (not {:ok,_}/
+    # was non-total: a sign/3 returning :ok / nil / a bare binary (not {:ok,_}/
     # {:error,_}) raised CaseClauseError out of sign_report/3. The catch-all
     # clause now maps it to :signing_failed (no raise escapes).
-    test "sign/2 returning a non-tuple (e.g. :ok) yields {:error, :signing_failed}, not a raise" do
+    test "sign/3 returning a non-tuple (e.g. :ok) yields {:error, :signing_failed}, not a raise" do
       report = build_report()
       bad_contract_handle = {BadContractHandle, TestKeys.holder_keypair()}
 
@@ -247,7 +247,7 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
                })
     end
 
-    # Cross-vendor round 2 (blocking): safe_callback rescued exceptions but not
+    # Cross-vendor round 2 (blocking): custody callback rescued exceptions but not
     # exit/throw: a production HSM/key-server callback that times out (a
     # GenServer.call timeout = an :exit) crashed the caller instead of returning
     # {:error, _}. The catch clauses now contain exits + throws.
@@ -261,7 +261,7 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
 
     # Cross-vendor round 2 (should-fix): sign_via_handle validated only 64-byte
     # length, never that the signature verifies against the resolved public key.
-    # A wrong-key sign (public_key/1 returns key A, sign/2 uses key B) produced
+    # A wrong-key sign (key_snapshot/1 returns key A, sign/3 uses key B) produced
     # a {pub_A, sig_B} envelope returned as {:ok, _}: false success. The
     # adapter now verifies the signature against the public key before accepting.
     test "a signature signed with the wrong key yields {:error, :signing_failed}" do

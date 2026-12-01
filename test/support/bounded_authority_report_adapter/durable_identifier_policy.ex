@@ -37,6 +37,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
                        "examples/edge_agent/test/local_loopback_test.exs",
                        "lib/bounded_authority_report_adapter.ex",
                        "lib/bounded_authority_report_adapter/content_signer.ex",
+                       "lib/bounded_authority_report_adapter/custody.ex",
                        "lib/bounded_authority_report_adapter/options.ex",
                        "lib/bounded_authority_report_adapter/v3.ex",
                        "lib/mix/tasks/bounded_authority_report_adapter.doctor.ex",
@@ -50,7 +51,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
                        "test/bounded_authority_report_adapter/durable_identifier_policy_test.exs",
                        "test/bounded_authority_report_adapter/keyword_options_test.exs",
                        "test/bounded_authority_report_adapter/local_loopback_corpus_test.exs",
-                       "test/bounded_authority_report_adapter/optional_callback_users_test.exs",
+                       "test/bounded_authority_report_adapter/custody_purpose_test.exs",
                        "test/bounded_authority_report_adapter/sign_anchor_test.exs",
                        "test/bounded_authority_report_adapter/sign_content_assertion_test.exs",
                        "test/bounded_authority_report_adapter/sign_grant_test.exs",
@@ -78,12 +79,13 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
   @external_v2_paths MapSet.new(["test/bounded_authority_report_adapter/v3_sign_test.exs"])
 
   @external_v3_paths MapSet.new([
+                       "lib/bounded_authority_report_adapter/custody.ex",
                        # public_key_thumbprint/1 computes a P-256 thumbprint through V3.EcJwk.
                        "lib/bounded_authority_report_adapter.ex",
                        "lib/bounded_authority_report_adapter/v3.ex",
                        "lib/mix/tasks/bounded_authority_report_adapter.doctor.ex",
                        "test/bounded_authority_report_adapter/keyword_options_test.exs",
-                       "test/bounded_authority_report_adapter/optional_callback_users_test.exs",
+                       "test/bounded_authority_report_adapter/custody_purpose_test.exs",
                        "test/bounded_authority_report_adapter/selector_float_refusal_test.exs",
                        "test/bounded_authority_report_adapter/v3_sign_test.exs",
                        "test/doc_samples_test.exs",

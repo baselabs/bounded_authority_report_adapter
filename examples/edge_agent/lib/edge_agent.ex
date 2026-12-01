@@ -54,8 +54,8 @@ defmodule EdgeAgent do
   """
   @spec run(keyword()) :: {:ok, non_neg_integer(), binary()} | {:error, term()}
   def run(opts \\ []) do
-    holder = holder_keypair()
-    {:ok, holder_thumbprint} = EdgeAgent.Handle.thumbprint(holder)
+    {public, _private} = holder = holder_keypair()
+    {:ok, holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(public)
 
     # Prod: the grant arrives issuer-signed out-of-band. Demo: mint from config.
     {grant_compact, _issuer_pub} = EdgeAgent.DemoIssuer.signed_grant(holder_thumbprint)
@@ -79,7 +79,9 @@ defmodule EdgeAgent do
     }
 
     {:ok, %{grant: ^grant_compact, proof: proof}} =
-      BoundedAuthorityReportAdapter.sign_report(report, {EdgeAgent.Handle, holder}, %{})
+      EdgeAgent.Handle.with_key("demo-holder", holder, [:holder_proof], fn handle ->
+        BoundedAuthorityReportAdapter.sign_report(report, handle)
+      end)
 
     post(
       Keyword.get(opts, :receiver_url, cfg(:receiver_url)),
@@ -111,8 +113,8 @@ defmodule EdgeAgent do
   @spec run_local_loopback(keyword()) ::
           {:ok, non_neg_integer(), binary()} | {:error, term()}
   def run_local_loopback(opts \\ []) do
-    holder = holder_keypair()
-    {:ok, holder_thumbprint} = EdgeAgent.Handle.thumbprint(holder)
+    {public, _private} = holder = holder_keypair()
+    {:ok, holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(public)
 
     {grant_compact, _issuer_pub} = EdgeAgent.DemoIssuer.signed_grant(holder_thumbprint)
 
@@ -135,11 +137,9 @@ defmodule EdgeAgent do
            nonce: nonce
          },
          {:ok, %{grant: ^grant_compact, proof: proof}} <-
-           BoundedAuthorityReportAdapter.sign_local_loopback_report(
-             report,
-             {EdgeAgent.Handle, holder},
-             %{}
-           ) do
+           EdgeAgent.Handle.with_key("demo-holder", holder, [:loopback_proof], fn handle ->
+             BoundedAuthorityReportAdapter.sign_local_loopback_report(report, handle)
+           end) do
       post(receiver_url, grant_compact, proof, raw_body, invocation_id, nonce)
     end
   end

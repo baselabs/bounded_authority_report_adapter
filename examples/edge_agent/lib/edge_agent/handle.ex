@@ -1,43 +1,40 @@
 defmodule EdgeAgent.Handle do
   @moduledoc """
-  DEMO-ONLY proof-only key-handle for the edge agent.
-
-  The handle term is a `{public_key, private_key}` tuple of raw 32-byte Ed25519
-  keys. This mirrors the adapter's test-only `BoundedAuthorityReportAdapter.Keys.RawKey`
-  reference implementation, but lives in THIS example app (not the library) and
-  implements ONLY the proof-required callbacks (`sign/2`, `public_key/1`,
-  `thumbprint/1`): it never needs `key_identity/1` (anchor) or
-  `signing_identity/1` (grant), because the edge agent calls `sign_report/3`.
-
-  ## Why this is demo-only
-
-  A `{pub, priv}` tuple puts the private key in process memory as a recoverable
-  BEAM binary. That posture is fine for a runnable example, but a PRODUCTION
-  edge agent must implement these callbacks against proper key custody: an HSM,
-  the OS keychain, or a key server. Keep private bytes behind the callbacks and
-  out of handle terms; any non-exportability or isolation guarantee comes from the
-  configured provider and host, not the adapter. The whole point of the
-  `{module(), term()}` handle contract is that THIS module is the only place a real
-  deployment swaps in custody; everything else stays identical.
+  Local demonstration custody. A process owns one immutable Ed25519 key version
+  for the duration of a signing call. The handle and signing reference are its PID.
   """
 
   @behaviour BoundedAuthorityReportAdapter
 
-  @impl true
-  def sign(message, {_public_key, private_key}) when is_binary(message) do
-    {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
+  alias BoundedAuthorityReportAdapter.Custody
+
+  @doc "Holds one demo key version during a synchronous callback."
+  def with_key(key_id, {public, private}, purposes, fun) do
+    {:ok, store} = Agent.start_link(fn -> {key_id, public, purposes, private} end)
+
+    try do
+      fun.({__MODULE__, store})
+    after
+      Agent.stop(store)
+    end
   end
 
-  def sign(_message, _handle), do: {:error, :invalid_handle}
+  @impl true
+  def key_snapshot(store) do
+    Agent.get(store, fn {key_id, public, purposes, _private} ->
+      {:ok, {key_id, public, purposes, store}}
+    end)
+  end
 
   @impl true
-  def public_key({public_key, _private_key}), do: {:ok, public_key}
-  def public_key(_handle), do: {:error, :invalid_handle}
-
-  # The raw RFC 7638 thumbprint: the value a grant's holder_thumbprint carries.
-  @impl true
-  def thumbprint({public_key, _private_key}),
-    do: BoundedAuthorityReportAdapter.public_key_thumbprint(public_key)
-
-  def thumbprint(_handle), do: {:error, :invalid_handle}
+  def sign(purpose, message, store) do
+    Agent.get(store, fn {_key_id, _public, allowed, private} ->
+      with true <- purpose in allowed,
+           {:ok, ^purpose} <- Custody.purpose(message) do
+        {:ok, :crypto.sign(:eddsa, :none, message, [private, :ed25519])}
+      else
+        _ -> {:error, :purpose_mismatch}
+      end
+    end)
+  end
 end

@@ -35,8 +35,9 @@ alias BoundedAuthorityProtocol.V3
 now = System.system_time(:second)
 issuer = {MyApp.DevKey, {:issuer, "issuer-key-1"}}
 holder = {MyApp.DevKey, {:holder, "holder-key-1"}}
-{:ok, holder_thumbprint} = MyApp.DevKey.thumbprint({:holder, "holder-key-1"})
-{:ok, issuer_public_key} = MyApp.DevKey.public_key({:issuer, "issuer-key-1"})
+{:ok, {_, holder_public, _, _}} = MyApp.DevKey.key_snapshot({:holder, "holder-key-1"})
+{:ok, holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(holder_public)
+{:ok, {_, issuer_public_key, _, _}} = MyApp.DevKey.key_snapshot({:issuer, "issuer-key-1"})
 
 reserve_stock = %V1.Operation{
   name: "reserve_stock",
@@ -120,52 +121,51 @@ production.
 
 ```elixir
 defmodule MyApp.DevP256Key do
-  @moduledoc "Development only: derives a P-256 key from its name. Never use in production."
+  @moduledoc "Development only: derives a P-256 key from its label. Never use in production."
   @behaviour BoundedAuthorityReportAdapter
 
-  @impl true
-  def sign(message, {_role, name}) do
-    der = :crypto.sign(:ecdsa, :sha256, message, [private_key(name), :prime256v1])
-    # DER: SEQUENCE { INTEGER r, INTEGER s }. Re-encode as two 32-byte integers.
-    <<0x30, _length, 0x02, r_size, r::binary-size(r_size), 0x02, s_size,
-      s::binary-size(s_size)>> = der
+  alias BoundedAuthorityReportAdapter.Custody
 
-    {:ok,
-     <<:binary.decode_unsigned(r)::unsigned-big-256,
-       :binary.decode_unsigned(s)::unsigned-big-256>>}
+  @impl true
+  def key_snapshot({kind, name} = reference),
+    do: {:ok, {name, public_key_of(reference), purposes(kind), reference}}
+
+  @impl true
+  def sign(purpose, message, {kind, _name} = reference) do
+    with true <- purpose in purposes(kind),
+         {:ok, ^purpose} <- Custody.purpose(message) do
+      der = :crypto.sign(:ecdsa, :sha256, message, [private_key(reference), :prime256v1])
+      BoundedAuthorityProtocol.Es256.der_to_raw(der)
+    else
+      _ -> {:error, :purpose_mismatch}
+    end
   end
 
-  @impl true
-  def public_key({_role, name}), do: {:ok, public_key_of(name)}
-
-  @impl true
-  def thumbprint({_role, name}),
-    do: BoundedAuthorityReportAdapter.public_key_thumbprint(public_key_of(name))
-
-  @impl true
-  def key_identity({_role, name}), do: {:ok, {name, public_key_of(name)}}
-
-  @impl true
-  def signing_identity({role, name}), do: {:ok, {role, name, public_key_of(name)}}
+  defp purposes(:issuer), do: [:grant]
+  defp purposes(:holder), do: [:holder_proof, :chain_anchor, :key_transition,
+    :content_assertion, :diagnostic_probe]
+  defp purposes(:reviewer), do: [:action_approval]
 
   # A P-256 private key is a scalar in [1, n - 1]; a SHA-256 digest is below n with
   # overwhelming probability, which is good enough for a development handle.
-  defp private_key(name), do: :crypto.hash(:sha256, "development only: " <> name)
+  defp private_key({kind, name}),
+    do: :crypto.hash(:sha256, "development only: " <> Atom.to_string(kind) <> ":" <> name)
 
-  defp public_key_of(name) do
+  defp public_key_of(reference) do
     {public_key, _private_key} =
-      :crypto.generate_key(:ecdh, :prime256v1, private_key(name))
+      :crypto.generate_key(:ecdh, :prime256v1, private_key(reference))
 
     public_key
   end
 end
 ```
 
-The same reservation with a P-256 issuer and holder, capped at 1 to 50 units:
+The same operation with a P-256 issuer and holder, capped at 1 to 50 units:
 
 ```elixir
-{:ok, ec_holder_thumbprint} = MyApp.DevP256Key.thumbprint({:holder, "recipe-ec-holder"})
-{:ok, {ec_issuer_key_id, ec_issuer_public_key}} = MyApp.DevP256Key.key_identity({:issuer, "recipe-ec-issuer"})
+{:ok, {_, ec_holder_public, _, _}} = MyApp.DevP256Key.key_snapshot({:holder, "recipe-ec-holder"})
+{:ok, ec_holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(ec_holder_public)
+{:ok, {ec_issuer_key_id, ec_issuer_public_key, _, _}} = MyApp.DevP256Key.key_snapshot({:issuer, "recipe-ec-issuer"})
 
 {:ok, %{grant: ec_stock_grant}} =
   BoundedAuthorityReportAdapter.V3.sign_grant(
@@ -215,10 +215,10 @@ reserve_v3 =
 
 Requires: nothing beyond this package. The attestor is your authority service.
 
-`sign_grant/3` signs only for a handle that declares the `:issuer` role, but a declaration
-is the handle's word. With the `:role_attestation` option the role must also be attested,
-for the handle's own key, by an attestor key you trust: a `bap-role-attestation/1` compact.
-The adapter takes the subject from the handle's `signing_identity/1`, never from the
+`sign_grant/3` requires the `:grant` purpose on the signing version. With the
+`:role_attestation` option an independently trusted attestor must also attest the issuer role
+for that key in a `bap-role-attestation/1` compact.
+The adapter takes the subject from the handle's `key_snapshot/1`, never from the
 option, and refuses an option with any key besides `:compact`, `:attestor` and `:now`.
 
 The attestor side, here in process for the example (in production it runs in your
@@ -227,8 +227,7 @@ authority service, which holds the attestor key):
 ```elixir
 alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestation
 
-attestor = {:attestor, "role-attestor-1"}
-{:ok, attestor_public_key} = MyApp.DevKey.public_key(attestor)
+{attestor_public_key, attestor_private_key} = :crypto.generate_key(:eddsa, :ed25519)
 
 {:ok, attestation_input} =
   RoleAttestation.attestation_signing_input(
@@ -244,7 +243,8 @@ attestor = {:attestor, "role-attestor-1"}
     %{}
   )
 
-{:ok, attestation_signature} = MyApp.DevKey.sign(attestation_input.message, attestor)
+attestation_signature =
+  :crypto.sign(:eddsa, :none, attestation_input.message, [attestor_private_key, :ed25519])
 {:ok, attestation} = RoleAttestation.assemble_compact(attestation_input, attestation_signature)
 ```
 

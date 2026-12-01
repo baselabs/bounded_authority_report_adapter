@@ -6,7 +6,7 @@
 | Holder proof | Holder signature over a grant and expected request binding. |
 | Envelope | Unchanged issuer grant plus holder proof; not an execution credential. |
 | Handle | Callback module plus opaque reference into caller-owned custody. |
-| Issuer role | A callback declaration checked locally, not independent issuer authorization. |
+| Signing purpose | The key use identified by the exact message bytes and allowed on an immutable key version. |
 | Trusted issuer | Public key and context enrolled by the verifier's host through its trust model. |
 | Facts | Pure verification evidence against supplied trust and context, with no live authorization. |
 | Invocation | Host execution identity that remains stable across retries and fresh proofs. |

@@ -125,9 +125,9 @@ defmodule BoundedAuthorityReportAdapter.DocSamplesTest do
     # The guides define these modules at run time, so they are looked up by name.
     dev_key = doc_module("DevKey")
     verifier = doc_module("EnvelopeVerifier")
-    {:ok, issuer_public_key} = dev_key.public_key({:issuer, "issuer-key-1"})
-    {:ok, holder_public_key} = dev_key.public_key({:holder, "holder-key-1"})
-    {:ok, stranger_public_key} = dev_key.public_key({:holder, "stranger-key-1"})
+    {:ok, {_, issuer_public_key, _, _}} = dev_key.key_snapshot({:issuer, "issuer-key-1"})
+    {:ok, {_, holder_public_key, _, _}} = dev_key.key_snapshot({:holder, "holder-key-1"})
+    {:ok, {_, stranger_public_key, _, _}} = dev_key.key_snapshot({:holder, "stranger-key-1"})
 
     raw_body = ~s({"document":"minutes-2026-10-01.pdf"})
     {:ok, cast_arguments} = Json.decode(raw_body)
@@ -193,11 +193,14 @@ defmodule BoundedAuthorityReportAdapter.DocSamplesTest do
     now = System.system_time(:second)
     issuer = {ec_key, {:issuer, "ec-issuer-key-1"}}
     holder = {ec_key, {:holder, "ec-holder-key-1"}}
-    {:ok, issuer_public_key} = ec_key.public_key({:issuer, "ec-issuer-key-1"})
-    {:ok, holder_public_key} = ec_key.public_key({:holder, "ec-holder-key-1"})
-    {:ok, stranger_public_key} = ec_key.public_key({:holder, "ec-stranger-key-1"})
-    {:ok, holder_thumbprint} = ec_key.thumbprint({:holder, "ec-holder-key-1"})
-    {:ok, ed25519_identity} = doc_module("DevKey").public_key({:holder, "holder-key-1"})
+    {:ok, {_, issuer_public_key, _, _}} = ec_key.key_snapshot({:issuer, "ec-issuer-key-1"})
+    {:ok, {_, holder_public_key, _, _}} = ec_key.key_snapshot({:holder, "ec-holder-key-1"})
+    {:ok, {_, stranger_public_key, _, _}} = ec_key.key_snapshot({:holder, "ec-stranger-key-1"})
+    {:ok, {_, holder_public, _, _}} = ec_key.key_snapshot({:holder, "ec-holder-key-1"})
+    {:ok, holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(holder_public)
+
+    {:ok, {_, ed25519_identity, _, _}} =
+      doc_module("DevKey").key_snapshot({:holder, "holder-key-1"})
 
     {:ok, %{grant: grant}} =
       BoundedAuthorityReportAdapter.V3.sign_grant(

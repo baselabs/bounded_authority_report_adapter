@@ -19,7 +19,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
     * errors are the closed `sign_error()` set: no key material, nonce
       values, proof bytes, or report content ever ride an error or a
       telemetry event;
-    * the message handed to `sign/2` is EXACTLY BAP's local-profile signing
+    * the message handed to `sign/3` is EXACTLY BAP's local-profile signing
       input, and assembly is BAP's (never recreated locally).
   """
 
@@ -346,7 +346,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
   end
 
   describe "the key-handle contract (unchanged callbacks, same defenses)" do
-    test "a handle whose sign/2 rejects returns :signing_failed" do
+    test "a handle whose sign/3 rejects returns :signing_failed" do
       report = loopback_report()
 
       assert {:error, :signing_failed} =
@@ -366,7 +366,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
       assert {:error, :invalid_key_handle} = sign(report, {ShortKeyHandle, :unused}, %{})
     end
 
-    test "a raising/exiting public_key/1 callback collapses to :invalid_key_handle" do
+    test "a raising/exiting key_snapshot/1 callback collapses to :invalid_key_handle" do
       report = loopback_report()
 
       assert {:error, :invalid_key_handle} =
@@ -387,7 +387,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
       assert {:error, :invalid_key_handle} = sign(report, :not_a_handle)
     end
 
-    test "exactly one sign/2 call is made (the shared-tail discipline)" do
+    test "exactly one sign/3 call is made (the shared-tail discipline)" do
       report = loopback_report()
 
       assert {:ok, _} = sign(report, {CountingKeyHandle, TestKeys.holder_keypair()}, %{})
@@ -431,7 +431,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
   end
 
   describe "delegation proof: the signed message IS BAP's local-profile signing input" do
-    test "sign/2 receives byte-exactly BAP's input, and BAP's assembler reproduces the compact" do
+    test "sign/3 receives byte-exactly BAP's input, and BAP's assembler reproduces the compact" do
       report = loopback_report()
       opts = %{issued_at: @now - 50, proof_id: "llh-delegation-001"}
 

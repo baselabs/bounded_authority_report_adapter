@@ -33,24 +33,19 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
     @impl true
     def key_snapshot({pid, :current}) do
       Agent.get_and_update(pid, fn state ->
-        result = {:ok, {state.kid, state.first.public, {pid, :first}}}
+        result =
+          {:ok,
+           {state.kid, state.first.public, [:content_assertion, :action_approval], {pid, :first}}}
+
         {result, %{state | snapshots: state.snapshots + 1, active: :second}}
       end)
     end
 
     @impl true
-    def key_identity(pid), do: {:ok, {Agent.get(pid, & &1.kid), public(pid)}}
+    def sign(purpose, message, {pid, version})
+        when purpose in [:content_assertion, :action_approval] do
+      {:ok, ^purpose} = BoundedAuthorityReportAdapter.Custody.purpose(message)
 
-    @impl true
-    def public_key(pid), do: {:ok, public(pid)}
-
-    @impl true
-    def thumbprint(pid), do: BoundedAuthorityReportAdapter.public_key_thumbprint(public(pid))
-
-    @impl true
-    def sign(message, pid) when is_pid(pid), do: sign(message, {pid, :first})
-
-    def sign(message, {pid, version}) do
       {suite, key, mode} =
         Agent.get_and_update(pid, fn state ->
           selected = if state.mode == :wrong_key, do: :second, else: version
@@ -98,8 +93,6 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
       <<r::256, s::256>> = TestKeys.ec_sign_raw_low_s(message, private)
       <<r::256, @order - s::256>>
     end
-
-    defp public(pid), do: Agent.get(pid, & &1.first.public)
   end
 
   setup do
@@ -158,22 +151,18 @@ defmodule BoundedAuthorityReportAdapter.ContentSignerParityTest do
     assert_independent(compact, :es256, key(pid), input)
   end
 
-  test "Ed25519 standalone bytes match the frozen signing input and original raw assembly", %{
-    eddsa: pid
-  } do
-    vector = approval_vector("eddsa-verified")
-    [header, payload, _signature] = String.split(vector["compact"], ".")
-    input = payload |> raw() |> :json.decode() |> assertion_input()
-    message = header <> "." <> payload
-    private = Agent.get(pid, & &1.first.private)
-    signature = :crypto.sign(:eddsa, :none, message, [private, :ed25519])
-    previous_compact = message <> "." <> Base.url_encode64(signature, padding: false)
+  test "ordinary content signers refuse the action approval profile before custody", context do
+    for {suite, signer} <- [{:eddsa, Adapter}, {:es256, Adapter.V3}] do
+      pid = Map.fetch!(context, suite)
+      vector = approval_vector(Atom.to_string(suite) <> "-verified")
+      [_header, payload, _signature] = String.split(vector["compact"], ".")
+      input = payload |> raw() |> :json.decode() |> assertion_input()
 
-    assert {:ok, %{content_assertion: ^previous_compact}} =
-             Adapter.sign_content_assertion(input, {Custody, pid})
+      assert {:error, :invalid_content_assertion} =
+               signer.sign_content_assertion(input, handle(pid))
 
-    assert {:ok, _} = Ed25519.verify_assertion(previous_compact, expected(:eddsa, input, pid))
-    assert_independent(previous_compact, :eddsa, key(pid), input)
+      assert Agent.get(pid, &{&1.snapshots, &1.calls}) == {0, []}
+    end
   end
 
   test "both approval producers bind the same exact record and refuse foreign suites", state do

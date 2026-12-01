@@ -42,7 +42,7 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
                         "usage-rules.md",
                         "lib/bounded_authority_report_adapter.ex",
                         "lib/bounded_authority_report_adapter/content_signer.ex",
-                        "lib/bounded_authority_report_adapter/optional_callbacks.ex",
+                        "lib/bounded_authority_report_adapter/custody.ex",
                         "lib/bounded_authority_report_adapter/options.ex",
                         "lib/bounded_authority_report_adapter/telemetry.ex",
                         "lib/bounded_authority_report_adapter/v3.ex",
@@ -319,30 +319,16 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
       defp keypair, do: :crypto.generate_key(:eddsa, :ed25519, @holder_seed)
 
       @impl true
-      def sign(message, _handle) when is_binary(message) do
-        {_pub, priv} = keypair()
-        {:ok, :crypto.sign(:eddsa, :none, message, [priv, :ed25519])}
+      def key_snapshot(:holder),
+        do: {:ok, {"consumer-handle-key-001", elem(keypair(), 0), [:holder_proof], :holder}}
+
+      @impl true
+      def sign(:holder_proof, message, :holder) do
+        with {:ok, :holder_proof} <- BoundedAuthorityReportAdapter.Custody.purpose(message) do
+          {_pub, priv} = keypair()
+          {:ok, :crypto.sign(:eddsa, :none, message, [priv, :ed25519])}
+        end
       end
-
-      def sign(_message, _handle), do: {:error, :invalid_handle}
-
-      @impl true
-      def public_key(_handle), do: {:ok, elem(keypair(), 0)}
-
-      @impl true
-      def thumbprint(_handle) do
-        {:ok, jwk} = BoundedAuthorityProtocol.V1.Jwk.encode_public(elem(keypair(), 0), %{})
-        {:ok, thumbprint} = BoundedAuthorityProtocol.V1.Jwk.thumbprint(jwk, %{})
-        {:ok, Base.url_decode64!(thumbprint, padding: false)}
-      end
-
-      @impl true
-      def key_identity(_handle),
-        do: {:ok, {"consumer-handle-key-001", elem(keypair(), 0)}}
-
-      @impl true
-      def signing_identity(_handle),
-        do: {:ok, {:holder, "consumer-handle-key-001", elem(keypair(), 0)}}
     end
 
     defmodule BoundedAuthorityReportAdapterConsumer do
@@ -393,7 +379,7 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
         with {:ok, %{grant: grant, proof: proof}} <-
                BoundedAuthorityReportAdapter.sign_report(
                  report(),
-                 {BoundedAuthorityReportAdapterConsumer.Handle, :demo},
+                 {BoundedAuthorityReportAdapterConsumer.Handle, :holder},
                  %{issued_at: @now - 50, proof_id: "package-check-001"}
                ),
              true <- grant == @grant_compact,

@@ -15,10 +15,10 @@ objects or manage private keys. What it guarantees follows from that narrow job.
   Callback results must expose only signatures, public keys and identity metadata.
   Production handles call an HSM, a KMS or a key server; the provider and host enforce
   any non-exportability or isolation requirement.
-- **Key identity comes from the handle.** The key id and public key of anchors, key
-  transitions and content assertions come from one `key_identity/1` call, and those of
-  grants from one `signing_identity/1` call. Key ids in the input are ignored, so a
-  caller cannot make a signed object name a key it was not signed with.
+- **Purpose and version come from independent inputs.** The custodian returns the allowed
+  purposes, key id, public key and opaque version reference together. The adapter and
+  custody both classify the actual message before signing. The version reference pins the
+  key operation and the captured public key pins signature verification.
 - **Wrong-key rejection.** Every signature is verified against the handle's public key
   before it is returned. A handle that signs with a different key than it reports gets
   `:signing_failed`, never a bad signature.
@@ -56,12 +56,9 @@ can verify again during its acceptance window. Reserve the nonce through that wi
 clock skew and the invocation identity through grant expiry plus skew. See
 [replay reservation](framework-integration.md#9-reserve-replay-identities).
 
-**Misuse: treating the declared role as role separation.** `sign_grant/3` refuses a handle
-that does not declare `:issuer`, but it cannot check which key the handle actually holds.
-A handle that declares `:issuer` for a holder's key signs grants. The verifier's trusted
-issuer key is the real boundary, and custody must keep issuer keys with the issuer. The
-optional `:role_attestation` input adds a cryptographic check: the issuer role must be
-attested, for the handle's own key, by an attestor the caller trusts.
+**Misuse: treating a signing purpose as issuer trust.** Custody controls which keys can
+sign a grant. Configure the issuer key at the verifier independently. An Ed25519 signer
+can also require a `:role_attestation` for the issuer role and exact snapshot key.
 
 **Misuse: putting values in telemetry metadata.** A key id in an event label is key
 material in every downstream sink (logs, metric labels, dashboards), and the stream is no

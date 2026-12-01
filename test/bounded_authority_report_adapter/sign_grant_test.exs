@@ -135,19 +135,19 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
     end
   end
 
-  describe "C1 enforcement: the holder role never signs a grant" do
-    test "a :holder handle is rejected BEFORE sign/2 (sign_call_count == 0)" do
+  describe "grant purpose enforcement" do
+    test "a :holder handle is rejected BEFORE sign/3 (sign_call_count == 0)" do
       input = grant_input()
       holder_handle = {GrantHolderCountingHandle, TestKeys.holder_keypair()}
 
       assert {:error, :invalid_key_handle} =
                BoundedAuthorityReportAdapter.sign_grant(input, holder_handle, %{})
 
-      # The holder key was never used to sign the grant: the role gate fired first.
+      # The holder key was never used to sign the grant: the purpose check fired first.
       assert GrantHolderCountingHandle.sign_call_count() == 0
     end
 
-    test "a roleless handle (no signing_identity/1) is rejected as :invalid_key_handle" do
+    test "a key without :grant is rejected as :invalid_key_handle" do
       input = grant_input()
       roleless_handle = {GrantRolelessHandle, TestKeys.issuer_keypair()}
 
@@ -157,10 +157,10 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
   end
 
   describe "atomic signing-identity snapshot (the design-adversarial TOCTOU fix)" do
-    test "a post-snapshot sign/2 key swap is caught -> :signing_failed" do
-      # signing_identity/1 returns {:issuer, kid_a, pub_a}, then flips state so sign/2
+    test "a post-snapshot sign/3 key swap is caught -> :signing_failed" do
+      # key_snapshot/1 returns {:issuer, kid_a, pub_a}, then flips state so sign/3
       # signs with priv_b. The atomic snapshot means role+kid+pub cannot drift; the
-      # verify_signature guard catches the sign/2-vs-snapshot mismatch.
+      # verify_signature guard catches the sign/3-vs-snapshot mismatch.
       {pub_a, priv_a} = :crypto.generate_key(:eddsa, :ed25519, <<201::256>>)
       {_pub_b, priv_b} = :crypto.generate_key(:eddsa, :ed25519, <<202::256>>)
 
@@ -193,7 +193,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
   describe "key identity from the handle (an atomic snapshot, never trusted from the caller)" do
     test "a caller-supplied :key_id / :public_key in the grant map are ignored" do
       # Smuggle bogus key-identifiers through the grant map. The adapter must ignore them:
-      # {key_id, public_key} come from the handle's signing_identity/1 snapshot. The signed
+      # {key_id, public_key} come from the handle's key_snapshot/1 snapshot. The signed
       # grant therefore verifies under the HANDLE's TrustedIssuer (kid "issuer-2026-07"),
       # not under any bogus caller value.
       input =
@@ -211,8 +211,8 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
     end
   end
 
-  describe "no canonical-bytes fork (sign/2 receives exactly BAP's message)" do
-    test "the message handed to sign/2 equals V1.grant_signing_input(grant).message" do
+  describe "no canonical-bytes fork (sign/3 receives exactly BAP's message)" do
+    test "the message handed to sign/3 equals V1.grant_signing_input(grant).message" do
       input = grant_input()
       capture_handle = {GrantCapturingKeyHandle, TestKeys.issuer_keypair()}
 
@@ -287,8 +287,8 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
     end
   end
 
-  describe "exit/throw containment (safe_callback)" do
-    test "a signing_identity/1 that exit/1s yields {:error, :invalid_key_handle}, not a crash" do
+  describe "exit/throw containment (custody callback)" do
+    test "a key_snapshot/1 that exit/1s yields {:error, :invalid_key_handle}, not a crash" do
       input = grant_input()
       exiting_handle = {GrantExitingHandle, TestKeys.issuer_keypair()}
 
@@ -315,7 +315,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
                BoundedAuthorityReportAdapter.sign_grant(bad_input, issuer_handle(), %{})
     end
 
-    test "sign/2 returning {:error, _} yields {:error, :signing_failed}" do
+    test "sign/3 returning {:error, _} yields {:error, :signing_failed}" do
       failing_handle = {GrantFailingKeyHandle, TestKeys.issuer_keypair()}
 
       assert {:error, :signing_failed} =

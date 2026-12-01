@@ -8,7 +8,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
       or 8) or a non-canonical alias (`y >= p`) was accepted by all six sign functions, and
       the raw `:crypto.verify` self-check admitted the forged signature `R = identity,
       S = 0` under it. Each function must now refuse such a handle as
-      `{:error, :invalid_key_handle}` before `sign/2` runs.
+      `{:error, :invalid_key_handle}` before `sign/3` runs.
     * The self-check itself accepted a signature whose `R` is the identity even under a
       genuine key (nonce `r = 0`). It must now be `verify_strict/3`, so the same signature
       is `{:error, :signing_failed}`.
@@ -17,7 +17,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
   small-order key of order 2, 4 or 8 the forged signature verifies only for the messages
   whose challenge scalar is a multiple of the order, so the loop is bounded by
   `@max_attempts` (the miss probability for order 8 is `(7/8)^256`, about `1.5e-15`). After
-  the fix the first attempt is refused and `sign/2` is never called.
+  the fix the first attempt is refused and `sign/3` is never called.
   """
 
   use ExUnit.Case, async: true
@@ -40,7 +40,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
   # --- one runner per public sign function: (attempt index, handle) -> result ------------
 
   defp holder_grant_compact do
-    {:ok, holder_pub} = HonestKey.public_key(@seed)
+    {:ok, {_, holder_pub, _, _}} = HonestKey.key_snapshot(@seed)
 
     {compact, _issuer_pub} =
       TestKeys.issuer_signed_grant_compact(TestKeys.holder_thumbprint_raw(holder_pub),
@@ -161,7 +161,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
     end)
   end
 
-  describe "every public sign function refuses a weak public key before sign/2" do
+  describe "every public sign function refuses a weak public key before sign/3" do
     for function <- @sign_functions,
         {label, key} <- StrictEd25519Handles.weak_keys() do
       test "#{function}: #{label}" do
@@ -190,7 +190,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
     # check; the adapter surfaces it as the closed producer error.
     for {label, key} <- StrictEd25519Handles.weak_keys() do
       test label do
-        {:ok, {_kid, _pub}} = HonestKey.key_identity(@seed)
+        {:ok, {_kid, _pub, _, _}} = HonestKey.key_snapshot(@seed)
 
         assert {:error, {:producer_error, :invalid}} =
                  Adapter.sign_key_transition(
@@ -210,8 +210,8 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
   describe "the self-check is strict" do
     test "the fixture signature is accepted by the raw backend and refused by rule S1" do
       message = "fixture message"
-      {:ok, public_key} = NonceZero.public_key(@seed)
-      {:ok, signature} = NonceZero.sign(message, @seed)
+      {:ok, {_, public_key, _, _}} = NonceZero.key_snapshot(@seed)
+      {:ok, signature} = NonceZero.fixture_signature(message, @seed)
 
       assert Ed25519.acceptable_public_key?(public_key)
       assert :crypto.verify(:eddsa, :none, message, signature, [public_key, :ed25519])

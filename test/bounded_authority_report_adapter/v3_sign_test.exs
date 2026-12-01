@@ -501,7 +501,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
 
     # Review repair (B2 round): the malformed-point handles now carry the
     # issuer-role snapshot / atomic key identity, so the rejection provably
-    # comes from POINT VALIDATION, not from a missing optional callback
+    # comes from POINT VALIDATION, with the required purpose present
     # rejecting first.
     test "an off-curve 65-byte key is :invalid_key_handle on report, grant, AND anchor", ctx do
       assert {:error, :invalid_key_handle} =
@@ -1019,7 +1019,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
   # ----------------------------------------------------------- the C1 gate
 
   describe "the C1 role gate under the v3 surface (D1)" do
-    test "a :holder P-256 handle is rejected by V3.sign_grant/3 before sign/2" do
+    test "a :holder P-256 handle is rejected by V3.sign_grant/3 before sign/3" do
       {pub, priv} = ec_holder()
 
       assert {:error, :invalid_key_handle} =

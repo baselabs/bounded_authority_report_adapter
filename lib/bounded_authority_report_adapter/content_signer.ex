@@ -5,15 +5,23 @@ defmodule BoundedAuthorityReportAdapter.ContentSigner do
   alias BoundedAuthorityProtocol.ContentAssertion.ES256.V1, as: ES256
   alias BoundedAuthorityProtocol.ContentAssertion.V1, as: Ed25519
   alias BoundedAuthorityProtocol.V1.HistoricalPublicKey
+  alias BoundedAuthorityReportAdapter.Custody
   alias BoundedAuthorityReportAdapter.Options
 
-  @approval_profile "bap-action-approval/1"
+  @approval_profile Custody.action_approval_profile()
   @approval_resource_ceiling 4_096
   @binary_fields [:jti, :iss, :aud, :sub, :profile, :profile_digest, :content_digest, :prev]
   @integer_fields [:gen, :iat, :nbf, :exp]
 
   @doc false
-  def produce(input, {key_id, public_key}, bounds, suite, sign, verify_signature) do
+  def produce(
+        input,
+        %{key_id: key_id, public_key: public_key},
+        bounds,
+        suite,
+        sign,
+        verify_signature
+      ) do
     {protocol, assertion_type, expected_type} = profile(suite)
 
     with {:ok, assertion} <- assertion(input, key_id, assertion_type),
@@ -44,19 +52,8 @@ defmodule BoundedAuthorityReportAdapter.ContentSigner do
   end
 
   @doc false
-  def snapshot({module, handle}, accept_key, callback) when is_atom(module) do
-    case callback.(module, :key_snapshot, [handle]) do
-      {:ok, {key_id, public_key, reference}} when is_binary(key_id) and byte_size(key_id) > 0 ->
-        with {:ok, key} <- accept_key.(public_key) do
-          {:ok, {{key_id, key}, {module, reference}}}
-        end
-
-      _invalid ->
-        {:error, :invalid_key_handle}
-    end
-  end
-
-  def snapshot(_handle, _accept_key, _callback), do: {:error, :invalid_key_handle}
+  def standalone_profile(%{profile: @approval_profile}), do: {:error, :invalid_content_assertion}
+  def standalone_profile(_input), do: :ok
 
   defp profile(:eddsa), do: {Ed25519, Ed25519.ContentAssertion, Ed25519.ExpectedContentAssertion}
   defp profile(:es256), do: {ES256, ES256.ContentAssertion, ES256.ExpectedContentAssertion}

@@ -277,7 +277,7 @@ defmodule EdgeAgent.LocalLoopbackTest do
   # `target` (the canonical listener URI) binding that challenge. An explicit
   # `nonce` overrides the reservation (used where no loopback listener exists).
   defp loopback_signed_envelope(target, nonce \\ nil, {pub, priv} \\ ed25519(@holder_seed)) do
-    {:ok, thumb} = EdgeAgent.Handle.thumbprint({pub, priv})
+    {:ok, thumb} = BoundedAuthorityReportAdapter.public_key_thumbprint(pub)
     {grant_compact, _issuer_pub} = EdgeAgent.DemoIssuer.signed_grant(thumb)
     {:ok, cast_arguments} = V1.Json.decode(@body)
 
@@ -295,11 +295,9 @@ defmodule EdgeAgent.LocalLoopbackTest do
     }
 
     {:ok, %{proof: proof}} =
-      BoundedAuthorityReportAdapter.sign_local_loopback_report(
-        report,
-        {EdgeAgent.Handle, {pub, priv}},
-        %{}
-      )
+      EdgeAgent.Handle.with_key("fixture-holder", {pub, priv}, [:loopback_proof], fn handle ->
+        BoundedAuthorityReportAdapter.sign_local_loopback_report(report, handle)
+      end)
 
     {grant_compact, proof, invocation_id, challenge}
   end
@@ -307,7 +305,7 @@ defmodule EdgeAgent.LocalLoopbackTest do
   # A STANDARD envelope (valid dpop+jwt bytes over the configured https target).
   defp standard_signed_envelope do
     {pub, priv} = ed25519(@holder_seed)
-    {:ok, thumb} = EdgeAgent.Handle.thumbprint({pub, priv})
+    {:ok, thumb} = BoundedAuthorityReportAdapter.public_key_thumbprint(pub)
     {grant_compact, _issuer_pub} = EdgeAgent.DemoIssuer.signed_grant(thumb)
     {:ok, cast_arguments} = V1.Json.decode(@body)
 
@@ -325,7 +323,9 @@ defmodule EdgeAgent.LocalLoopbackTest do
     }
 
     {:ok, %{proof: proof}} =
-      BoundedAuthorityReportAdapter.sign_report(report, {EdgeAgent.Handle, {pub, priv}}, %{})
+      EdgeAgent.Handle.with_key("fixture-holder", {pub, priv}, [:holder_proof], fn handle ->
+        BoundedAuthorityReportAdapter.sign_report(report, handle)
+      end)
 
     {grant_compact, proof, invocation_id, nonce}
   end

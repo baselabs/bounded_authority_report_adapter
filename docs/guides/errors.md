@@ -46,8 +46,8 @@ meanings, for P-256 keys; the differences are listed under [The V3 surface](#the
 
 | Atom | Meaning | What to check | Fix |
 |---|---|---|---|
-| `:invalid_key_handle` | The handle is not a `{module, term}` pair; a handle callback the entry point needs (`public_key/1`, `key_identity/1`, `signing_identity/1` or `key_snapshot/1`) is missing, failed, raised, threw or exited; or it returned an invalid value: an Ed25519 public key that is not 32 bytes or that the protocol's strict rule refuses (small-order, non-canonical, not on the curve), an Ed25519 key that is not torsion free for action approval signing (`BoundedAuthorityProtocol.Ed25519.torsion_free?/1`), or an empty key id. For `sign_grant/3` it also means the handle did not declare the `:issuer` role. | The handle module implements the callbacks the entry point uses; the handle term is what those callbacks expect; for grants, the key really is the issuer's. | Fix the handle or the key-store connection. It is configuration, never caller input. |
-| `:signing_failed` | `sign/2` failed, raised, threw or exited; returned something other than `{:ok, <<_::512>>}`; or returned a signature that does not verify against the public key the handle reported (the wrong-key guard). | Whether `public_key/1` and the identity callbacks describe the same key `sign/2` uses; whether the HSM or KMS call is healthy. | Fix the custody side. A sustained rate of this error is the custody alarm; see [Telemetry](telemetry.md). |
+| `:invalid_key_handle` | The handle or its snapshot was unavailable or malformed, the key was rejected by the suite, or the immutable version lacks the requested purpose. Ed25519 approval signing also requires a torsion-free key. | Verify the custody connection, key type and allowed purposes. | Fix handle configuration and run the doctor. |
+| `:signing_failed` | The signing input could not be classified under the requested purpose, `sign/3` failed or returned an invalid signature, or the signature failed verification against the snapshot key. | Confirm the exact version reference, purpose classification, provider health and signature format. | Fix the custody side. See [Telemetry](telemetry.md). |
 | `{:producer_error, :invalid}` | The protocol package refused to produce or assemble the signed object: a value violated a protocol rule or a bound. Examples: a target URI that is not canonical, an invocation id that is not a canonical UUID, a `cast_arguments` value that is not the protocol's tagged form, a digest of the wrong size, an inverted time window, a key transition to the same key. With protocol 1.0, `sign_grant/3` and `V3.sign_grant/3` also return it for a grant whose selector value (an `equals` value, a `one_of` member or, on `V3`, an `lte`/`gte` bound) holds a float-tagged whole number at any depth, such as `{:float, 2.0}` or `{:float, 0.0}` ([erratum 6](#selector-values-and-erratum-6)). | The input values against the protocol's field rules; `cast_arguments` comes from `BoundedAuthorityProtocol.V1.Json.decode/2`; whole numbers in selectors are `{:integer, n}`. | Fix the input. |
 
 ## The input errors
@@ -86,7 +86,7 @@ means `%{}`.
 
 - `:invalid_key_handle` when a public key is not a 65-byte uncompressed SEC1 P-256 point
   on the curve (an Ed25519 key included).
-- `:signing_failed` also when `sign/2` returns a DER signature or a raw signature whose
+- `:signing_failed` also when `sign/3` returns a DER signature or a raw signature whose
   `r` or `s` is out of range. A high-S signature is not an error; the adapter converts it.
 - `:invalid_report` when `grant_compact` is not a contract-major-3 grant.
 - `:invalid_role_attestation` from `V3.sign_grant/3` whenever `:role_attestation` is
@@ -101,7 +101,7 @@ signed grant would then say something other than what the issuer passed in. The 
 erratum 6 closes this: from protocol 1.0, the grant producer refuses any selector value
 that holds a float-tagged whole number, at any depth (inside an array or an object) and in
 range bounds, and this library's `sign_grant/3` and `V3.sign_grant/3` return
-`{:producer_error, :invalid}` before the handle's `sign/2` is called. This library adds no
+`{:producer_error, :invalid}` before the handle's `sign/3` is called. This library adds no
 check of its own; the refusal is the protocol package's.
 
 Pass whole numbers as `{:integer, n}`. A non-integral float such as `{:float, 2.5}` is
@@ -144,6 +144,8 @@ return `{:ok, map}` or a closed signing error.
 
 | Function | Result |
 |---|---|
+| `BoundedAuthorityReportAdapter.Custody.purpose/1` | `{:ok, purpose}` or `{:error, :unclassified}` |
+| `BoundedAuthorityReportAdapter.Custody.diagnostic_probe/0` | Fixed binary |
 | `BoundedAuthorityReportAdapter.Telemetry.objects/0` | `[atom()]` |
 | `BoundedAuthorityReportAdapter.Telemetry.classes/0` | `[atom()]` |
 | `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/3` | `%{fatals: [String.t()], advisories: [String.t()]}` |
@@ -178,8 +180,8 @@ on either suite surface.
   unique atom keys. The `:bounds` option also accepts a complete
   `BoundedAuthorityProtocol.V1.Bounds` struct.
 - `:invalid_key_handle` covers an unavailable snapshot or a malformed snapshot tuple.
-  The snapshot must supply `{key_id, public_key, reference}` with a nonempty binary key ID
-  and a public key accepted by the selected suite. Ed25519 approval signing requires a
+  The snapshot must supply `{key_id, public_key, purposes, reference}` with a nonempty binary key ID
+  and a public key accepted by the selected suite. The version must allow `:action_approval`. Ed25519 approval signing requires a
   torsion-free public key.
 - `{:producer_error, :invalid}` covers protocol rules for record contents, assertion
   claims and ceiling values. Examples include an empty resource list, too many resources,

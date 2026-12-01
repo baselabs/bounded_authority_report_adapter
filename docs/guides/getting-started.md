@@ -8,7 +8,7 @@ the test suite runs them the same way.
 ## Install
 
 ```elixir
-{:bounded_authority_report_adapter, "~> 1.5"}
+{:bounded_authority_report_adapter, "~> 2.0"}
 ```
 
 Add that line to `deps/0` in `mix.exs` and run `mix deps.get`. The package supports Elixir
@@ -41,61 +41,48 @@ can verify an optional Ed25519 role attestation.
 
 ## 1. A development key handle
 
-This development handle implements all five callbacks. It derives each Ed25519 key from its name
+This development handle implements both custody callbacks. It derives each Ed25519 key from its name
 in process, which is acceptable only for development. The repository's own test-only
 handles live under `test/support/` and are not shipped in the package.
 
 ```elixir
 defmodule MyApp.DevKey do
-  @moduledoc "Development only: derives an Ed25519 key from its name. Never use in production."
+  @moduledoc "Development only: derives an Ed25519 key from its label. Never use in production."
   @behaviour BoundedAuthorityReportAdapter
 
-  # The handle term is {role, name}. The role matters only to sign_grant/3.
-  @impl true
-  def sign(message, {_role, name}),
-    do: {:ok, :crypto.sign(:eddsa, :none, message, [private_key(name), :ed25519])}
+  alias BoundedAuthorityReportAdapter.Custody
 
   @impl true
-  def public_key({_role, name}), do: {:ok, public_key_of(name)}
-
-  # The raw RFC 7638 thumbprint: the value a grant's holder_thumbprint carries.
-  @impl true
-  def thumbprint({_role, name}),
-    do: BoundedAuthorityReportAdapter.public_key_thumbprint(public_key_of(name))
-
-  # Key id and public key in one call, so a rotating key store cannot split them.
-  @impl true
-  def key_identity({_role, name}), do: {:ok, {name, public_key_of(name)}}
+  def key_snapshot({kind, name} = reference),
+    do: {:ok, {name, public_key_of(reference), purposes(kind), reference}}
 
   @impl true
-  def key_snapshot({_role, name} = version), do: {:ok, {name, public_key_of(name), version}}
+  def sign(purpose, message, {kind, _name} = reference) do
+    with true <- purpose in purposes(kind),
+         {:ok, ^purpose} <- Custody.purpose(message) do
+      {:ok, :crypto.sign(:eddsa, :none, message, [private_key(reference), :ed25519])}
+    else
+      _ -> {:error, :purpose_mismatch}
+    end
+  end
 
-  # Role, key id and public key in one call. sign_grant/3 requires the :issuer role.
-  @impl true
-  def signing_identity({role, name}), do: {:ok, {role, name, public_key_of(name)}}
+  defp purposes(:issuer), do: [:grant]
+  defp purposes(:holder), do: [:holder_proof, :loopback_proof, :chain_anchor, :key_transition,
+    :content_assertion, :diagnostic_probe]
+  defp purposes(:reviewer), do: [:action_approval]
 
-  defp private_key(name), do: :crypto.hash(:sha256, "development only: " <> name)
+  defp private_key({kind, name}),
+    do: :crypto.hash(:sha256, "development only: " <> Atom.to_string(kind) <> ":" <> name)
 
-  defp public_key_of(name) do
-    {public_key, _private_key} = :crypto.generate_key(:eddsa, :ed25519, private_key(name))
+  defp public_key_of(reference) do
+    {public_key, _private_key} = :crypto.generate_key(:eddsa, :ed25519, private_key(reference))
     public_key
   end
 end
 ```
 
-Which callbacks each entry point calls:
-
-| Entry point | Callbacks |
-|---|---|
-| `sign_report/3`, `sign_local_loopback_report/3` | `sign/2`, `public_key/1` |
-| `sign_grant/3` | `sign/2`, `signing_identity/1` (must declare `:issuer`) |
-| `sign_anchor/3`, `sign_key_transition/3`, `sign_content_assertion/3` | `sign/2`, `key_identity/1` |
-| `sign_action_approval/3` | `sign/2`, `key_snapshot/1` |
-
-`thumbprint/1` is required by the behavior but the adapter does not call it; it exists so
-you can check your handle against a grant's holder binding. `key_identity/1`,
-`signing_identity/1` and `key_snapshot/1` are optional callbacks that a proof-only handle
-can omit.
+Every entry point resolves one immutable version with `key_snapshot/1` and offers its
+purpose and exact message to `sign/3`. See the [purpose table](key-custody.md#signing-purposes).
 
 ## 2. The issuer signs a grant
 
@@ -109,7 +96,8 @@ alias BoundedAuthorityProtocol.V1
 issuer = {MyApp.DevKey, {:issuer, "issuer-key-1"}}
 holder = {MyApp.DevKey, {:holder, "holder-key-1"}}
 now = System.system_time(:second)
-{:ok, holder_thumbprint} = MyApp.DevKey.thumbprint({:holder, "holder-key-1"})
+{:ok, {_, holder_public, _, _}} = MyApp.DevKey.key_snapshot({:holder, "holder-key-1"})
+{:ok, holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(holder_public)
 
 {:ok, %{grant: grant}} =
   BoundedAuthorityReportAdapter.sign_grant(
@@ -173,7 +161,7 @@ The verifier depends only on the protocol package. It rebuilds the request it ex
 checks the grant and proof together against the issuer's public key.
 
 ```elixir
-{:ok, issuer_public_key} = MyApp.DevKey.public_key({:issuer, "issuer-key-1"})
+{:ok, {_, issuer_public_key, _, _}} = MyApp.DevKey.key_snapshot({:issuer, "issuer-key-1"})
 
 expected = %V1.ExpectedRequest{
   trusted_issuer: %V1.TrustedIssuer{key_id: "issuer-key-1", public_key: issuer_public_key},
@@ -222,20 +210,13 @@ dashed UUID with valid version and variant digits. Two consequences:
 
 ## The path to a production handle
 
-Replace `MyApp.DevKey` with a module whose `sign/2` calls your HSM or KMS and whose
-`key_identity/1` and `signing_identity/1` return your key registry's real key id. The
-adapter's contract does not change. Two rules:
+Implement `key_snapshot/1` against your provider's versioned key registry. Return the
+key id, public key, allowed purposes and immutable reference from one read. In
+`sign/3`, check the requested purpose and the classification of the exact bytes before
+asking the HSM or KMS to use that reference. Keep private bytes in custody.
 
-- `public_key/1` and the identity callbacks must describe the same key `sign/2` uses. The
-  adapter verifies every signature against the resolved public key, and a mismatch is
-  `:signing_failed`.
-- Never pass key bytes to the adapter. If your integration does, it is wrong
-  ([Usage rules](../../usage-rules.md), rule 2).
-
-For grants, `signing_identity/1` must return `{:issuer, key_id, public_key}`. The adapter
-rejects any other declared role, but it cannot check that the declaration is true; keep
-issuer keys in issuer custody, or require a role attestation
-([Usage rules](../../usage-rules.md), rule 3).
+Grant signing requires `:grant`. Keep those keys in issuer custody and use the
+optional Ed25519 role attestation when your issuer policy requires independent evidence.
 
 Save the example `MyApp.DevKey` module to `lib/my_app/dev_key.ex` in your Mix project before
 running the doctor. The command starts a separate VM and needs the module on its code path.
@@ -245,7 +226,8 @@ mix bounded_authority_report_adapter.doctor --handle MyApp.DevKey \
   --ref '{:holder, "holder-key-1"}' --major 1 --live
 ```
 
-The live probe signs a synthetic message. Review its findings even when the command exits zero.
+With `:diagnostic_probe` enabled, the doctor signs and verifies its fixed probe and checks
+that custody refuses the same bytes under a real signing purpose.
 For an ES256 (P-256) handle, use `--major 3` and see [Key custody](key-custody.md).
 
 ## Host admission before effects

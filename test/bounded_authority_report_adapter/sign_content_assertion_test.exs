@@ -10,28 +10,19 @@ defmodule BoundedAuthorityReportAdapter.SignContentAssertionTest do
     @behaviour BoundedAuthorityReportAdapter
 
     @impl true
-    def key_identity(pid) do
+    def key_snapshot(pid) do
       Agent.get_and_update(pid, fn s ->
         next = %{s | snapshots: s.snapshots + 1, private: s.rotate_to || s.private}
-        {{:ok, {s.kid, s.public}}, next}
+        {{:ok, {s.kid, s.public, [:content_assertion], pid}}, next}
       end)
     end
 
     @impl true
-    def sign(message, pid) do
+    def sign(:content_assertion, message, pid) do
       Agent.get_and_update(pid, fn s ->
         signature = :crypto.sign(:eddsa, :none, message, [s.private, :ed25519])
         {{:ok, signature}, %{s | signs: s.signs + 1, message: message}}
       end)
-    end
-
-    @impl true
-    def public_key(pid), do: Agent.get(pid, &{:ok, &1.public})
-
-    @impl true
-    def thumbprint(pid) do
-      {:ok, public} = public_key(pid)
-      {:ok, BoundedAuthorityReportAdapter.TestKeys.holder_thumbprint_raw(public)}
     end
   end
 

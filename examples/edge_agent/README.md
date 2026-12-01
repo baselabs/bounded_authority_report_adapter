@@ -137,9 +137,9 @@ See [Contributing](../../CONTRIBUTING.md) for project layout and validation comm
   `BoundedAuthorityReportAdapter.sign_grant/3` and a demo issuer key handle, so the loop is
   self-contained. A real grant is minted by your authority service
   and arrives at the edge out of band.
-- **Not production key custody.** `EdgeAgent.Handle` holds a `{pub, priv}` tuple in
-  memory. A production edge agent implements the handle callbacks against an HSM,
-  the OS keychain, or a key server: that swap is the ONE place custody enters.
+- **Demo custody.** A short-lived process holds one version while signing. The
+  adapter receives its PID and allowed purposes. A production custodian keeps the
+  private key in its secure store and uses an immutable provider reference.
 - **Replay storage.** The example keeps nonce state in ETS. A
   production consumer atomically reserves nonce and `(trusted issuer, grant id, invocation
   id)` identities in shared durable storage, with retention through their acceptance windows.

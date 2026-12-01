@@ -11,12 +11,11 @@ It self-verifies each signature it produces against the resolved public key and 
 an Ed25519 issuer-role attestation. It is not a general credential verifier; the protocol
 package supplies that API.
 
-## Can a holder declare itself an issuer?
+## How does a key get permission to sign grants?
 
-A callback can declare `:issuer`; the adapter cannot determine whether that declaration
-is authorized. Keep issuer keys in issuer custody. Receivers trust independently enrolled
-issuer keys. An optional Ed25519 attestation adds a check against an explicitly trusted
-attestor; V3 refuses that option.
+Custody assigns `:grant` to the immutable issuer key version. Receivers configure issuer
+trust independently. The Ed25519 signer can also check an issuer role attestation against
+an explicitly trusted attestor.
 
 ## Do single-use challenges prevent interception?
 

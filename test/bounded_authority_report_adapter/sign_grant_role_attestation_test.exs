@@ -4,8 +4,8 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
   `bap-role-attestation/1`). When the caller supplies `:role_attestation`, the gate calls
   `BoundedAuthorityProtocol.RoleAttestation.V1.verify_attestation/2` against the
   caller-trusted BA attestor, binds the expected subject to the handle's ATOMIC
-  `signing_identity/1` snapshot (never caller input: the lying-handle defeat), and requires
-  the BA-attested role to be `"issuer"`. The gate fires BEFORE `sign/2`; a holder-role,
+  `key_snapshot/1` snapshot (never caller input: the lying-handle defeat), and requires
+  the BA-attested role to be `"issuer"`. The gate fires BEFORE `sign/3`; a holder-role,
   foreign-subject, wrong-trust-root, or window-expired attestation never signs.
 
   Every rejection leg is a tripwire: without the gate, `sign_grant/3` ignores the option and
@@ -112,7 +112,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
   end
 
   describe "a holder-role attestation never signs (the BA-asserted role gate)" do
-    test "role == holder -> {:error, :invalid_role_attestation} BEFORE sign/2" do
+    test "role == holder -> {:error, :invalid_role_attestation} BEFORE sign/3" do
       handle = counting_issuer_handle()
       opts = attestation_opts(issuer_attestation("holder"))
 
@@ -333,7 +333,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
                    BoundedAuthorityReportAdapter.sign_grant(grant_input(), handle, keyword_opts)
         end
 
-        # No further sign/2 call after the one valid signing above.
+        # No further sign/3 call after the one valid signing above.
         assert GrantIssuerCountingHandle.sign_call_count() == 1
       end
     end

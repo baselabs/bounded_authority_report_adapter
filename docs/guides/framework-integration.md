@@ -378,7 +378,7 @@ approver = {MyApp.DevKey, {:reviewer, "reviewer-key-1"}}
     approver
   )
 
-{:ok, enrolled_key} = MyApp.DevKey.public_key({:reviewer, "reviewer-key-1"})
+{:ok, {_, enrolled_key, _, _}} = MyApp.DevKey.key_snapshot({:reviewer, "reviewer-key-1"})
 
 context =
   Map.merge(prepared, %{

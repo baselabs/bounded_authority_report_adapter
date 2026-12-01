@@ -12,15 +12,15 @@ defmodule BoundedAuthorityReportAdapter do
 
   ## Entry points
 
-  | Function | Signs | Handle callbacks | Verify with |
+  | Function | Signs | Custody purpose | Verify with |
   |---|---|---|---|
-  | `sign_report/3` | a holder proof over an issuer's grant | `sign/2`, `public_key/1` | `BoundedAuthorityProtocol.V1.check_envelope/2` |
-  | `sign_local_loopback_report/3` | a holder proof for a loopback listener | `sign/2`, `public_key/1` | `BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1.check_envelope/2` |
-  | `sign_grant/3` | a grant (issuer role only) | `sign/2`, `signing_identity/1` | `BoundedAuthorityProtocol.V1.verify_grant/3` |
-  | `sign_anchor/3` | a boundary anchor (chain checkpoint) | `sign/2`, `key_identity/1` | `BoundedAuthorityProtocol.V1.verify_historical_anchor/3` |
-  | `sign_key_transition/3` | a key transition (rotation) | `sign/2`, `key_identity/1` | `BoundedAuthorityProtocol.V1.verify_key_transition/4` |
-  | `sign_content_assertion/3` | a content assertion | `sign/2`, `key_identity/1` | `BoundedAuthorityProtocol.ContentAssertion.V1.verify_assertion/2` |
-  | `sign_action_approval/3` | an action approval record and its assertion | `sign/2`, `key_snapshot/1` | `BoundedAuthorityProtocol.ActionApproval.V1.verify_eddsa/3` |
+  | `sign_report/3` | a holder proof over an issuer's grant | `:holder_proof` | `BoundedAuthorityProtocol.V1.check_envelope/2` |
+  | `sign_local_loopback_report/3` | a holder proof for a loopback listener | `:loopback_proof` | `BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1.check_envelope/2` |
+  | `sign_grant/3` | a grant | `:grant` | `BoundedAuthorityProtocol.V1.verify_grant/3` |
+  | `sign_anchor/3` | a boundary anchor (chain checkpoint) | `:chain_anchor` | `BoundedAuthorityProtocol.V1.verify_historical_anchor/3` |
+  | `sign_key_transition/3` | a key transition (rotation) | `:key_transition` | `BoundedAuthorityProtocol.V1.verify_key_transition/4` |
+  | `sign_content_assertion/3` | a content assertion | `:content_assertion` | `BoundedAuthorityProtocol.ContentAssertion.V1.verify_assertion/2` |
+  | `sign_action_approval/3` | an action approval record and its assertion | `:action_approval` | `BoundedAuthorityProtocol.ActionApproval.V1.verify_eddsa/3` |
 
   `BoundedAuthorityReportAdapter.V3` is the ES256 sibling (contract-major 3, P-256 keys)
   of the standard credential, historical evidence and content signing entry points. Both
@@ -38,7 +38,7 @@ defmodule BoundedAuthorityReportAdapter do
   handle whose module implements the callbacks below; the term is a key reference only
   that module understands. Callbacks may reach a remote custodian (an HSM, a KMS, a key
   server). A callback that raises, throws or exits is contained: the entry point returns
-  `{:error, :signing_failed}` for `sign/2` and `{:error, :invalid_key_handle}` for the
+  `{:error, :signing_failed}` for `sign/3` and `{:error, :invalid_key_handle}` for the
   others.
 
   Callbacks run in the caller's process, one after another, and the adapter sets no
@@ -46,36 +46,20 @@ defmodule BoundedAuthorityReportAdapter do
   it waits. Bound every remote call inside the handle (for example the `timeout` of a
   `GenServer.call/3` to your HSM client); the timeout's exit is contained as above.
 
-  The behavior requires `sign/2`, `public_key/1` and `thumbprint/1`, and makes
-  `key_identity/1` `signing_identity/1` and `key_snapshot/1` optional. Which callbacks each entry point calls:
-
-    * `sign/2`: every signing entry point: `sign_report/3`, `sign_local_loopback_report/3`,
-      `sign_grant/3`, `sign_anchor/3`, `sign_key_transition/3` and
-      `sign_content_assertion/3` and `sign_action_approval/3`.
-    * `public_key/1`: only `sign_report/3` and `sign_local_loopback_report/3`, for the
-      holder key. The other entry points read the public key from the identity callback
-      below.
-    * `key_identity/1`: `sign_anchor/3`, `sign_key_transition/3` and
-      `sign_content_assertion/3`. They read the key id and the public key in one call, so a
-      handle over a rotating key store cannot return the id of one key version and the
-      public key of another. A handle without it is refused by these three.
-    * `signing_identity/1`: `sign_grant/3`. It reads the declared role, the key id and the
-      public key in one call, and signs only when the role is `:issuer`. A handle without
-      it is refused.
-    * `key_snapshot/1`: `sign_action_approval/3`. It captures the key ID, public key and
-      immutable provider reference in one read.
-    * `thumbprint/1`: no entry point calls it. It returns the RFC 7638 thumbprint the
-      issuer puts in a grant's `cnf.jkt`, so callers can check a handle against a grant.
-      `public_key_thumbprint/1` computes it from the public key in one call.
+  Each signer calls `key_snapshot/1` once to obtain the key id, public key, allowed purposes
+  and opaque version reference. It checks that the requested purpose is allowed and that
+  `BoundedAuthorityReportAdapter.Custody.purpose/1` classifies the bytes under that purpose
+  before calling `sign/3`. The custodian applies the same two checks before using the key.
+  Derive the holder binding from the captured key with `public_key_thumbprint/1`.
 
   Key and signature shapes depend on the surface. Under this module, public keys are raw
   32-byte Ed25519 keys that pass the protocol's strict acceptance rule
-  (`BoundedAuthorityProtocol.Ed25519.acceptable_public_key?/1`), and `sign/2` returns a
+  (`BoundedAuthorityProtocol.Ed25519.acceptable_public_key?/1`), and `sign/3` returns a
   64-byte Ed25519 signature. Action approval signing also requires the snapshot key to be
   torsion free (`BoundedAuthorityProtocol.Ed25519.torsion_free?/1`), the rule approval
   verification applies when it admits the key. Under `BoundedAuthorityReportAdapter.V3`, public keys are
   65-byte uncompressed SEC1 P-256 points (`0x04 || x || y`, checked to be on the curve),
-  and `sign/2` returns the 64-byte raw `r || s` form of RFC 7518 §3.4 (a DER signature is
+  and `sign/3` returns the 64-byte raw `r || s` form of RFC 7518 §3.4 (a DER signature is
   refused; the adapter converts a high-S signature to low-S).
 
   The repository has test-only reference handles under `test/support/`; they are not
@@ -127,6 +111,7 @@ defmodule BoundedAuthorityReportAdapter do
   alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestationV1
   alias BoundedAuthorityProtocol.V1.Json
   alias BoundedAuthorityReportAdapter.ContentSigner
+  alias BoundedAuthorityReportAdapter.Custody
   alias BoundedAuthorityReportAdapter.Options
   alias BoundedAuthorityReportAdapter.Telemetry
 
@@ -197,7 +182,7 @@ defmodule BoundedAuthorityReportAdapter do
   * `:chain_hash` is the raw 32-byte SHA-256 chain hash, not hex or base64url.
     Sequence zero uses the all-zero hash; a later sequence requires a nonzero hash.
 
-  The key id and fingerprint come from the handle's atomic `c:key_identity/1` snapshot;
+  The key id and fingerprint come from the handle's atomic `key_snapshot/1` snapshot;
   the timestamp comes from `t:anchor_opts/0`.
   """
   @type anchor_input :: %{
@@ -285,7 +270,7 @@ defmodule BoundedAuthorityReportAdapter do
   * `:operations` is a non-empty list of `BoundedAuthorityProtocol.V1.Operation` structs
     with unique names and major-1 selectors (`:all`, `:equals`, `:one_of`).
 
-  The issuer key id comes from `c:signing_identity/1`, never from input fields.
+  The issuer key id comes from `key_snapshot/1`, never from input fields.
   Selector values use tagged JSON; whole numbers must use `{:integer, n}`.
   """
   @type grant_input :: %{
@@ -333,7 +318,7 @@ defmodule BoundedAuthorityReportAdapter do
   Closed issuer-side error union. `:invalid_grant` means malformed fields or options.
   `:invalid_role_attestation` means a malformed or refused attestation, including wrong
   subject, role, trusted attestor or validity interval. `:invalid_key_handle` also covers
-  a missing `c:signing_identity/1` or a declared role other than `:issuer`.
+  a snapshot that lacks `:grant`.
   `:signing_failed` and `{:producer_error, :invalid}` have the meanings in `t:sign_error/0`;
   protocol refusals include invalid windows, digests and selectors.
   """
@@ -352,7 +337,7 @@ defmodule BoundedAuthorityReportAdapter do
   * `:next_key_id` is the successor's identifier string.
   * `:next_public_key` is its raw 32-byte Ed25519 public key, not a JWK or encoded string.
 
-  The current key id and public key come from `c:key_identity/1`; that key signs.
+  The current key id and public key come from `key_snapshot/1`; that key signs.
   The protocol requires a valid successor distinct from the current key.
   """
   @type transition_input :: %{
@@ -402,7 +387,7 @@ defmodule BoundedAuthorityReportAdapter do
   * `:iat`, `:nbf` and `:exp` are integer Unix seconds: issued-at, not-before and exclusive
     expiry. The protocol checks the interval and first-generation predecessor rule.
 
-  The signing key id comes from `c:key_identity/1`. The adapter does not read content,
+  The signing key id comes from `key_snapshot/1`. The adapter does not read content,
   interpret profiles, verify lineage or authorize execution.
   """
   @type content_assertion_input :: %{
@@ -455,7 +440,7 @@ defmodule BoundedAuthorityReportAdapter do
   request method, target URI, invocation id, operation, arguments (by digest) and nonce.
   A verifier checks the pair with `BoundedAuthorityProtocol.V1.check_envelope/2`.
 
-  Before calling `sign/2`, the adapter compares the grant's holder thumbprint with
+  Before calling `sign/3`, the adapter compares the grant's holder thumbprint with
   the resolved public key and checks the proof's issue time against the grant window.
   Issuer trust, verification time and current revocation remain verifier and host checks.
 
@@ -472,7 +457,7 @@ defmodule BoundedAuthorityReportAdapter do
         `BoundedAuthorityProtocol.V1.Json.decode/2` of the raw body bytes. Not `nil`.
       * `:nonce`: the request nonce as a string, or `nil` when the verifier does not
         require one.
-    * `key_handle`: the holder's `{module, term}` handle; calls `public_key/1` and `sign/2`.
+    * `key_handle`: the holder's `{module, term}` handle; calls `key_snapshot/1` and `sign/3`.
     * `opts`: a map or a keyword list (see "Options" in the module documentation):
       * `:bounds`: resource limits passed unchanged to the protocol package's producer
         and assembler; default `%{}`, the protocol's maximums.
@@ -487,12 +472,12 @@ defmodule BoundedAuthorityReportAdapter do
       string, `cast_arguments` is `nil`, the nonce is neither `nil` nor a string,
       `grant_compact` is not a contract-major-1 grant, or `opts` is invalid (see "Options"
       in the module documentation).
-    * `:invalid_key_handle`: the handle is not a `{module, term}` pair, or `public_key/1`
+    * `:invalid_key_handle`: the handle is not a `{module, term}` pair, or `key_snapshot/1`
       failed or returned something other than an acceptable 32-byte Ed25519 key.
     * `:holder_key_mismatch`: the handle's public key does not match the grant's holder thumbprint.
     * `:grant_window_mismatch`: the proof's issue time is outside the grant's
       validity window, from `nbf` (inclusive) to `exp` (exclusive).
-    * `:signing_failed`: `sign/2` failed, returned something other than
+    * `:signing_failed`: `sign/3` failed, returned something other than
       `{:ok, <<_::512>>}`, or returned a signature that does not verify against the
       handle's public key.
     * `{:producer_error, :invalid}`: the protocol package refused the proof, for example
@@ -536,15 +521,15 @@ defmodule BoundedAuthorityReportAdapter do
     proof_id = Map.get(opts, :proof_id) || generate_uuid()
 
     with {:ok, report, grant} <- validate_report(report),
-         {:ok, holder_public_key} <- resolve_public_key(key_handle),
+         {:ok, %{public_key: holder_public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :ed25519, :holder_proof),
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_proof_signing_input(proof, bounds),
          :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
          {:ok, proof_compact} <-
            sign_and_assemble(
-             key_handle,
+             snapshot,
              signing_input,
-             holder_public_key,
              bounds,
              &assemble_standard_compact/3
            ) do
@@ -647,15 +632,15 @@ defmodule BoundedAuthorityReportAdapter do
     proof_id = Map.get(opts, :proof_id) || generate_uuid()
 
     with {:ok, report, grant} <- validate_local_loopback_report(report),
-         {:ok, holder_public_key} <- resolve_public_key(key_handle),
+         {:ok, %{public_key: holder_public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :ed25519, :loopback_proof),
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_local_loopback_signing_input(proof, bounds),
          :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
          {:ok, proof_compact} <-
            sign_and_assemble(
-             key_handle,
+             snapshot,
              signing_input,
-             holder_public_key,
              bounds,
              &LocalLoopbackHttp.assemble_compact/3
            ) do
@@ -671,9 +656,9 @@ defmodule BoundedAuthorityReportAdapter do
   `BoundedAuthorityProtocol.V1.verify_historical_anchor/3`.
 
   The signed header names the signing key by its id and fingerprint. Both come from the
-  handle's `key_identity/1`, read once together with the public key; a key id or public
+  handle's `key_snapshot/1`, read once together with the public key; a key id or public
   key in the input is ignored. So an anchor cannot name one key while being signed by
-  another: if `sign/2` signs with a different key than the snapshot names, the signature
+  another: if `sign/3` signs with a different key than the snapshot names, the signature
   check fails and the result is `{:error, :signing_failed}`. Whether the key id names
   that key in your registry is for the verifier to check, through the
   `BoundedAuthorityProtocol.V1.HistoricalPublicKey` it trusts.
@@ -683,7 +668,7 @@ defmodule BoundedAuthorityReportAdapter do
     * `anchor_input`: a map with `:anchor_id` (string), `:chain_id` (string),
       `:sequence` (a non-negative integer) and `:chain_hash` (the raw 32-byte chain hash;
       all zeros only at sequence 0).
-    * `key_handle`: the chain key's handle; calls `key_identity/1` and `sign/2`.
+    * `key_handle`: the chain key's handle; calls `key_snapshot/1` and `sign/3`.
     * `opts`: a map or a keyword list (see "Options" in the module documentation):
       * `:anchored_at`: the anchor's timestamp in Unix seconds; default
         `System.system_time(:second)`. It must fall inside the key's validity window at
@@ -696,7 +681,7 @@ defmodule BoundedAuthorityReportAdapter do
     * `:invalid_anchor`: `anchor_input` is not a map, a field is missing or of the
       wrong basic type, or `opts` is invalid (see "Options" above).
     * `:invalid_key_handle`: the handle is not a `{module, term}` pair, has no
-      `key_identity/1`, or returned an empty key id or a public key that is not an
+      `key_snapshot/1`, or returned an empty key id or a public key that is not an
       acceptable 32-byte Ed25519 key.
     * `:signing_failed`: as for `sign_report/3`.
     * `{:producer_error, :invalid}`: the protocol package refused the anchor, for
@@ -737,14 +722,14 @@ defmodule BoundedAuthorityReportAdapter do
     bounds = Map.get(opts, :bounds, %{})
     anchored_at = Map.get(opts, :anchored_at, System.system_time(:second))
 
-    with {:ok, {key_id, public_key}} <- resolve_key_identity(key_handle),
+    with {:ok, %{key_id: key_id, public_key: public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :ed25519, :chain_anchor),
          {:ok, anchor} <- build_anchor(anchor_input, public_key, key_id, anchored_at),
          {:ok, signing_input} <- produce_anchor_signing_input(anchor, bounds),
          {:ok, anchor_compact} <-
            sign_and_assemble(
-             key_handle,
+             snapshot,
              signing_input,
-             public_key,
              bounds,
              &assemble_standard_compact/3
            ) do
@@ -760,31 +745,22 @@ defmodule BoundedAuthorityReportAdapter do
   `BoundedAuthorityProtocol.V1.verify_grant/3`, or together with a holder proof from
   `sign_report/3` through `BoundedAuthorityProtocol.V1.check_envelope/2`.
 
-  ## The issuer-role gate
-
-  The handle's `signing_identity/1` returns `{role, key_id, public_key}` in one call. This
-  function signs only when the role is `:issuer`; a handle that declares `:holder`, or
-  has no `signing_identity/1`, gets `{:error, :invalid_key_handle}` before `sign/2` is
-  called. The grant's `kid` header is the `key_id` from that call; a `:key_id` in the
-  input is ignored.
-
-  The gate checks a declaration; it cannot prove which key the handle holds. A handle
-  that returns `:issuer` for a holder's key, and signs with that key, signs a grant.
-  Keeping issuer keys in issuer custody is the custody layer's job, and the verifier's
-  trusted issuer key is the real boundary.
+  The immutable signing version must allow `:grant`. The grant's `kid` header comes from
+  that snapshot. Keep grant signing keys in issuer custody and configure trusted issuer
+  keys independently at the verifier.
 
   ## The role-attestation gate (optional)
 
-  With the `:role_attestation` option, the declared role must also be backed by a role
+  With the `:role_attestation` option, the issuer role must also be backed by a role
   attestation (`bap-role-attestation/1`) signed by an attestor the caller trusts. The
   function calls `BoundedAuthorityProtocol.RoleAttestation.V1.verify_attestation/2` with
-  the subject taken from the handle's `signing_identity/1` result, never from the option,
+  the subject taken from the handle's `key_snapshot/1` result, never from the option,
   so a handle cannot present another key's attestation. The protocol package checks the
   attestor's signature, the subject, that the attestor is not attesting its own key, that
   the attestation's window lies inside the attestor key's validity window, and that
   `now` falls in `[nbf, exp)`. This function then requires the attested role to be
-  `"issuer"`. All of it happens before `sign/2` is called. Without the option, only the
-  declaration gate applies.
+  `"issuer"`. All of it happens before `sign/3` is called. Without the option, the
+  signing version must allow `:grant`.
 
   ## Parameters
 
@@ -794,7 +770,7 @@ defmodule BoundedAuthorityReportAdapter do
       RFC 7638 thumbprint) and `:operations` (a non-empty list of
       `BoundedAuthorityProtocol.V1.Operation` structs). The protocol package checks the
       values: identifier grammar, a coherent time window, unique operation names.
-    * `key_handle`: the issuer's handle; calls `signing_identity/1` and `sign/2`.
+    * `key_handle`: the issuer's handle; calls `key_snapshot/1` and `sign/3`.
     * `opts`: a map or a keyword list (see "Options" in the module documentation):
       * `:bounds`: resource limits passed unchanged to the protocol package; default
         `%{}`, the protocol's maximums.
@@ -806,7 +782,7 @@ defmodule BoundedAuthorityReportAdapter do
         caller that chooses a past `:now` accepts an attestation that has since expired.
         Given as a map or a keyword list. Any other key in it (a misspelled `:now`, a
         caller-supplied subject) is refused with `:invalid_role_attestation` before any
-        callback: the subject always comes from the handle's `signing_identity/1`.
+        callback: the subject always comes from the handle's `key_snapshot/1`.
 
   ## Errors
 
@@ -814,12 +790,11 @@ defmodule BoundedAuthorityReportAdapter do
       basic type (including an empty or improper `:audiences` list or an empty
       `:operations` list), or `opts` is invalid (see "Options" above).
     * `:invalid_key_handle`: the handle is not a `{module, term}` pair, has no
-      `signing_identity/1`, declares a role other than `:issuer`, or returned a malformed
-      snapshot or a public key the strict Ed25519 rule refuses.
+      `key_snapshot/1`, or returned a malformed snapshot or one that lacks `:grant`.
     * `:invalid_role_attestation`: the option is malformed (including an explicit
       `nil`; refused before any callback), the protocol package rejected the attestation, or the attested role is not
       `"issuer"`.
-    * `:signing_failed`: `sign/2` failed, returned something other than a 64-byte
+    * `:signing_failed`: `sign/3` failed, returned something other than a 64-byte
       signature, or returned a signature that does not verify against the snapshot's
       public key.
     * `{:producer_error, :invalid}`: the protocol package refused the grant, for example
@@ -829,7 +804,7 @@ defmodule BoundedAuthorityReportAdapter do
       member `{:float, 0.0}`: RFC 8785 writes `2.0` as `2`, which a verifier decodes as an
       integer, so the grant would not say what the issuer meant. Use `{:integer, 2}`; a
       non-integral float such as `{:float, 2.5}` is unaffected. Protocol 0.9.1 signs these
-      values. The refusal comes before `sign/2`.
+      values. The refusal comes before `sign/3`.
 
   ## Example
 
@@ -847,7 +822,7 @@ defmodule BoundedAuthorityReportAdapter do
 
   {:ok, %{grant: new_grant}} = BoundedAuthorityReportAdapter.sign_grant(grant_input, issuer)
 
-  {:ok, issuer_public_key} = MyApp.DevKey.public_key({:issuer, "issuer-key-1"})
+  {:ok, {_, issuer_public_key, _, _}} = MyApp.DevKey.key_snapshot({:issuer, "issuer-key-1"})
 
   {:ok, _grant_facts} =
     V1.verify_grant(
@@ -879,13 +854,13 @@ defmodule BoundedAuthorityReportAdapter do
   # a second sign-time check, alongside the wrong-key guard. Neither verifies the content of
   # what is signed. The caller supplies the attestation compact, signed by the authority, and
   # the trusted attestor key (`HistoricalPublicKey`); the EXPECTED subject is the handle's
-  # atomic `signing_identity/1` snapshot, never caller input, so a handle cannot present
+  # atomic `key_snapshot/1` snapshot, never caller input, so a handle cannot present
   # another key's attestation. The protocol's `verify_attestation/2` checks the attestor's
   # signature, the subject, self-attestation, window containment and the half-open
   # now-window under the caller's bounds; this gate adds the role check (the attested role
-  # must be "issuer"). Without the option, only the declared-role gate applies. Any failure
+  # must be "issuer"). Without the option, the version must allow `:grant`. Any failure
   # here (a malformed option, a failed verification, a non-issuer role) is the single
-  # closed `{:error, :invalid_role_attestation}`, before `sign/2` and before any producer
+  # closed `{:error, :invalid_role_attestation}`, before `sign/3` and before any producer
   # call. The options were normalized at the boundary, so a keyword list carries the option
   # exactly as a map does, and a malformed value never reaches here.
   defp role_attestation_gate(opts, key_id, public_key, bounds) do
@@ -931,15 +906,15 @@ defmodule BoundedAuthorityReportAdapter do
   defp do_sign_grant(grant_input, key_handle, opts) do
     bounds = Map.get(opts, :bounds, %{})
 
-    with {:ok, {key_id, public_key}} <- resolve_signing_identity(key_handle),
+    with {:ok, %{key_id: key_id, public_key: public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :ed25519, :grant),
          :ok <- role_attestation_gate(opts, key_id, public_key, bounds),
          {:ok, grant} <- build_grant(grant_input, key_id),
          {:ok, signing_input} <- produce_grant_signing_input(grant, bounds),
          {:ok, grant_compact} <-
            sign_and_assemble(
-             key_handle,
+             snapshot,
              signing_input,
-             public_key,
              bounds,
              &assemble_standard_compact/3
            ) do
@@ -953,7 +928,7 @@ defmodule BoundedAuthorityReportAdapter do
   Returns `{:ok, %{key_transition: compact}}`. A verifier checks it with
   `BoundedAuthorityProtocol.V1.verify_key_transition/4`.
 
-  The current (retiring) key's id and public key come from the handle's `key_identity/1`,
+  The current (retiring) key's id and public key come from the handle's `key_snapshot/1`,
   read once; `:current_key_id` or `:current_public_key` in the input is ignored. The
   successor's id and public key come from the input. Like `sign_anchor/3`, this function
   checks no role: the signature by the current key is what makes the transition
@@ -964,7 +939,7 @@ defmodule BoundedAuthorityReportAdapter do
     * `transition_input`: a map with `:transition_id` (string), `:chain_id` (string),
       `:effective_at` (integer, Unix seconds), `:next_key_id` (string) and
       `:next_public_key` (the successor's raw 32-byte Ed25519 public key).
-    * `key_handle`: the current key's handle; calls `key_identity/1` and `sign/2`.
+    * `key_handle`: the current key's handle; calls `key_snapshot/1` and `sign/3`.
     * `opts`: a map or a keyword list (see "Options" in the module documentation) with
       `:bounds`, passed unchanged to the protocol package; default `%{}`.
 
@@ -982,7 +957,7 @@ defmodule BoundedAuthorityReportAdapter do
 
   ```elixir
   current_key = {MyApp.DevKey, {:holder, "audit-chain-key-1"}}
-  {:ok, next_public_key} = MyApp.DevKey.public_key({:holder, "audit-chain-key-2"})
+  {:ok, {_, next_public_key, _, _}} = MyApp.DevKey.key_snapshot({:holder, "audit-chain-key-2"})
 
   transition = %{
     transition_id: "urn:example:transition:audit-log-1",
@@ -995,7 +970,7 @@ defmodule BoundedAuthorityReportAdapter do
   {:ok, %{key_transition: _compact}} =
     BoundedAuthorityReportAdapter.sign_key_transition(transition, current_key)
 
-  {:ok, current_public_key} = MyApp.DevKey.public_key({:holder, "audit-chain-key-1"})
+  {:ok, {_, current_public_key, _, _}} = MyApp.DevKey.key_snapshot({:holder, "audit-chain-key-1"})
 
   BoundedAuthorityReportAdapter.sign_key_transition(
     %{transition | next_public_key: current_public_key},
@@ -1016,15 +991,15 @@ defmodule BoundedAuthorityReportAdapter do
   defp do_sign_key_transition(transition_input, key_handle, opts) do
     bounds = Map.get(opts, :bounds, %{})
 
-    with {:ok, {current_key_id, current_public_key}} <- resolve_key_identity(key_handle),
+    with {:ok, %{key_id: current_key_id, public_key: current_public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :ed25519, :key_transition),
          {:ok, transition} <-
            build_key_transition(transition_input, current_key_id, current_public_key),
          {:ok, signing_input} <- produce_key_transition_signing_input(transition, bounds),
          {:ok, compact} <-
            sign_and_assemble(
-             key_handle,
+             snapshot,
              signing_input,
-             current_public_key,
              bounds,
              &assemble_standard_compact/3
            ) do
@@ -1042,7 +1017,7 @@ defmodule BoundedAuthorityReportAdapter do
   trusted key, the expected context and the digest of the bytes it holds. The assertion
   grants nothing; it says only that this key signed this digest under these terms.
 
-  The protected key id comes from the handle's `key_identity/1`, read once with the
+  The protected key id comes from the handle's `key_snapshot/1`, read once with the
   public key; an identity field in the input is ignored. This function does not read
   the content, interpret the profile, check a predecessor or consult a role. The
   protocol package checks the values (digest sizes, the first-in-lineage rule, the time
@@ -1057,7 +1032,7 @@ defmodule BoundedAuthorityReportAdapter do
       position in the lineage, 1 for the first), `:prev` (the previous assertion's
       digest, or 32 zero bytes when `gen` is 1), and `:iat`, `:nbf` and `:exp`
       (integers, Unix seconds).
-    * `key_handle`: the signer's handle; calls `key_identity/1` and `sign/2`.
+    * `key_handle`: the signer's handle; calls `key_snapshot/1` and `sign/3`.
     * `opts`: a map or a keyword list with `:bounds`, passed unchanged to the protocol
       package; default `%{}`. As with every signing entry point, any other `opts` value
       (including a struct) is an error.
@@ -1103,6 +1078,8 @@ defmodule BoundedAuthorityReportAdapter do
   BoundedAuthorityReportAdapter.sign_content_assertion(input, signer, [:bounds])
   #=> {:error, :invalid_content_assertion}
   ```
+  The `bap-action-approval/1` profile is produced only by `sign_action_approval/3`.
+
   """
   @spec sign_content_assertion(
           content_assertion_input(),
@@ -1118,15 +1095,14 @@ defmodule BoundedAuthorityReportAdapter do
   end
 
   defp do_sign_content_assertion(assertion_input, key_handle, opts) do
-    with {:ok, key} <- resolve_key_identity(key_handle) do
+    with :ok <- ContentSigner.standalone_profile(assertion_input),
+         {:ok, snapshot} <- Custody.snapshot(key_handle, :ed25519, :content_assertion) do
       ContentSigner.produce(
         assertion_input,
-        key,
+        snapshot,
         Map.get(opts, :bounds, %{}),
         :eddsa,
-        fn message ->
-          sign_via_handle(key_handle, message)
-        end,
+        &Custody.sign(snapshot, &1),
         &verify_signature/3
       )
     end
@@ -1219,14 +1195,14 @@ defmodule BoundedAuthorityReportAdapter do
   end
 
   defp sign_approval_content(assertion, key_handle, bounds) do
-    with {:ok, {key, signing_handle}} <-
-           ContentSigner.snapshot(key_handle, &accept_approval_key/1, &safe_callback/3) do
+    with {:ok, snapshot} <- Custody.snapshot(key_handle, :ed25519, :action_approval),
+         :ok <- accept_approval_key(snapshot.public_key) do
       ContentSigner.produce(
         assertion,
-        key,
+        snapshot,
         bounds,
         :eddsa,
-        &sign_via_handle(signing_handle, &1),
+        &Custody.sign(snapshot, &1),
         &verify_signature/3
       )
     end
@@ -1234,7 +1210,7 @@ defmodule BoundedAuthorityReportAdapter do
 
   @doc """
   Returns the raw RFC 7638 thumbprint of a public key: the 32-byte SHA-256 digest that a
-  grant's `holder_thumbprint` carries and a key handle's `thumbprint/1` returns.
+  grant's `holder_thumbprint` carries.
 
   Accepts a raw 32-byte Ed25519 public key (contract-major 1) or a 65-byte uncompressed
   SEC1 P-256 point, `0x04 || x || y` (contract-major 3). The digest is computed by the
@@ -1246,7 +1222,7 @@ defmodule BoundedAuthorityReportAdapter do
   ## Example
 
   ```elixir
-  {:ok, holder_public_key} = MyApp.DevKey.public_key({:holder, "holder-key-1"})
+  {:ok, {_, holder_public_key, _, _}} = MyApp.DevKey.key_snapshot({:holder, "holder-key-1"})
   {:ok, thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(holder_public_key)
   byte_size(thumbprint)
   #=> 32
@@ -1280,7 +1256,7 @@ defmodule BoundedAuthorityReportAdapter do
   # ---------------------------------------------------------------------------
   # The shared signing tail (the universal-companion primitive).
   #
-  # sign_via_handle → verify_signature → assemble_compact. Every object this
+  # Custody.sign → verify_signature → assemble_compact. Every object this
   # library signs flows through here. verify_signature is the wrong-key guard
   # (found in review of the first signer): a signature that does not verify against
   # the resolved public key is :signing_failed, never a silent false-success.
@@ -1299,19 +1275,9 @@ defmodule BoundedAuthorityReportAdapter do
     BoundedAuthorityProtocol.V1.assemble_compact(signing_input, signature, bounds)
   end
 
-  @spec sign_and_assemble(
-          key_handle(),
-          BoundedAuthorityProtocol.V1.SigningInput.t(),
-          binary(),
-          term(),
-          (BoundedAuthorityProtocol.V1.SigningInput.t(), binary(), term() ->
-             {:ok, binary()} | {:error, :invalid})
-        ) :: {:ok, binary()} | {:error, :signing_failed | {:producer_error, :invalid}}
-
-  defp sign_and_assemble(key_handle, signing_input, public_key, bounds, assembler)
-       when is_function(assembler, 3) do
-    with {:ok, signature} <- sign_via_handle(key_handle, signing_input.message),
-         :ok <- verify_signature(signing_input.message, signature, public_key) do
+  defp sign_and_assemble(snapshot, signing_input, bounds, assembler) do
+    with {:ok, signature} <- Custody.sign(snapshot, signing_input.message),
+         :ok <- verify_signature(signing_input.message, signature, snapshot.public_key) do
       case assembler.(signing_input, signature, bounds) do
         {:ok, compact} -> {:ok, compact}
         {:error, :invalid} -> {:error, {:producer_error, :invalid}}
@@ -1319,19 +1285,7 @@ defmodule BoundedAuthorityReportAdapter do
     end
   end
 
-  # A review finding from the first release: the adapter validated only the
-  # signature's 64-byte length, never that it verifies against the resolved
-  # holder public key. A callback signing with the wrong key (a rotation/
-  # misconfiguration race: the handle's public_key/1 returns key A, but sign/2
-  # uses key B) produced a {pub_A, sig_B} envelope that the adapter returned as
-  # {:ok, envelope}, deferring the failure to check_envelope downstream. Verify
-  # the signature against the public key HERE so a wrong-key sign is :signing_failed,
-  # not a silent false-success.
-  #
-  # The check is BAP's strict rule S1 (`BoundedAuthorityProtocol.Ed25519.verify_strict/3`),
-  # not the raw backend: a cofactorless backend accepts a signature whose `R` is a small-order
-  # point (the nonce `r = 0` signature `R = identity` under a genuine key), which no verifier
-  # under S1 accepts. A signature this library returns therefore verifies under S1.
+  # Use the protocol's strict verification rule for every Ed25519 signature.
   defp verify_signature(message, signature, holder_public_key)
        when is_binary(message) and is_binary(signature) and is_binary(holder_public_key) do
     if BoundedAuthorityProtocol.Ed25519.verify_strict(message, signature, holder_public_key),
@@ -1421,106 +1375,10 @@ defmodule BoundedAuthorityReportAdapter do
 
   defp validate_nonce(_nonce), do: {:error, :invalid_report}
 
-  defp resolve_public_key({module, handle}) when is_atom(module) do
-    # The callback is caller-supplied; a missing module, a function-clause
-    # raise inside it, or any other fault must map to the closed-atom error
-    # rather than escape sign_report/3 (mirrors BAP's fixed/1 wrapper). The
-    # public key must be a 32-byte Ed25519 key: a short/malformed key fails
-    # HERE as :invalid_key_handle, not downstream as a producer error.
-    case safe_callback(module, :public_key, [handle]) do
-      {:ok, public_key} when is_binary(public_key) and byte_size(public_key) == 32 ->
-        accept_key(public_key)
-
-      _malformed_key_or_callback ->
-        {:error, :invalid_key_handle}
-    end
-  end
-
-  defp resolve_public_key(_handle), do: {:error, :invalid_key_handle}
-
-  # Resolve the anchor's signed-header `kid` and 32-byte public key as one
-  # atomic snapshot. This is defense in depth at sign time:
-  # a single key_identity/1 call cannot split key_id from public_key across a
-  # rotation race (a separate-callback design was shown to allow exactly that).
-  # If sign/2 uses a key different from the snapshot's public_key,
-  # verify_signature in the shared tail catches the mismatch.
-  # key_identity/1 is an OPTIONAL callback (@optional_callbacks); a proof-only
-  # handle does not implement it, so sign_anchor on such a handle fails HERE as
-  # :invalid_key_handle (the UndefinedFunctionError from apply/3 is caught by
-  # safe_callback). BAP's producer validates the full ascii/length constraint on
-  # key_id; here we assert a non-empty key_id + a 32-byte public_key.
-  defp resolve_key_identity({module, handle}) when is_atom(module) do
-    case safe_callback(module, :key_identity, [handle]) do
-      {:ok, {key_id, public_key}}
-      when is_binary(key_id) and byte_size(key_id) > 0 and is_binary(public_key) and
-             byte_size(public_key) == 32 ->
-        with {:ok, public_key} <- accept_key(public_key), do: {:ok, {key_id, public_key}}
-
-      _malformed_or_unimplemented ->
-        {:error, :invalid_key_handle}
-    end
-  end
-
-  defp resolve_key_identity(_handle), do: {:error, :invalid_key_handle}
-
-  # Resolve the grant's role (:issuer | :holder), registry id and 32-byte public
-  # key as one atomic signing-identity snapshot, with the role gate folded into
-  # the match. This is the issuer-role gate (the grant-signing
-  # pre-commitment): ONLY a snapshot whose role is :issuer passes; a :holder snapshot,
-  # a malformed snapshot, a callback failure, or a missing signing_identity/1 (the
-  # UndefinedFunctionError from apply/3 caught by safe_callback) all collapse to
-  # :invalid_key_handle BEFORE sign/2 is ever reached.
-  #
-  # Resolving role + key identity in a SINGLE call (vs. separate role/1 + key_identity/1
-  # callbacks) is load-bearing: a stateful handle cannot return :issuer then rotate to a
-  # holder key between role resolution and signing: the snapshot is one observation, and
-  # the verify_signature guard in the shared tail catches any sign/2-vs-snapshot drift.
-  # (A separate-callback design was rejected in design review for the race it opened.)
-  defp resolve_signing_identity({module, handle}) when is_atom(module) do
-    case safe_callback(module, :signing_identity, [handle]) do
-      {:ok, {:issuer, key_id, public_key}}
-      when is_binary(key_id) and byte_size(key_id) > 0 and is_binary(public_key) and
-             byte_size(public_key) == 32 ->
-        with {:ok, public_key} <- accept_key(public_key), do: {:ok, {key_id, public_key}}
-
-      _holder_role_or_malformed_or_unimplemented ->
-        {:error, :invalid_key_handle}
-    end
-  end
-
-  defp resolve_signing_identity(_handle), do: {:error, :invalid_key_handle}
-
-  # Every Ed25519 key a handle presents passes BAP's key acceptance (rule S1): canonical,
-  # not small-order, on the curve. A handle presenting the identity point, a point of order
-  # 2, 4 or 8, a `y >= p` alias or an off-curve string is refused as the same closed
-  # `:invalid_key_handle` a malformed key gets, BEFORE `sign/2` is reached. Without this gate
-  # `sign_grant/3` and `sign_content_assertion/3` (whose structs carry no key, so no BAP
-  # producer ever sees it) would sign under such a key. ES256 keys take the `V3` resolvers,
-  # where P-256 point validation already applies.
-  defp accept_key(public_key) do
-    if BoundedAuthorityProtocol.Ed25519.acceptable_public_key?(public_key),
-      do: {:ok, public_key},
-      else: {:error, :invalid_key_handle}
-  end
-
   defp accept_approval_key(public_key) do
     if BoundedAuthorityProtocol.Ed25519.torsion_free?(public_key),
-      do: {:ok, public_key},
+      do: :ok,
       else: {:error, :invalid_key_handle}
-  end
-
-  defp safe_callback(module, function, args) do
-    apply(module, function, args)
-  rescue
-    _error -> {:error, :callback_failed}
-  catch
-    # A production key-handle callback (HSM / key server) that times out does
-    # so via exit/1 (e.g. a GenServer.call timeout): rescue catches exceptions
-    # only, so :exit/:throw would escape sign_report/3 and crash the caller.
-    # Map them to the same callback-failure shape the rescue uses. This is the
-    # production path the moduledoc steers real holders toward.
-    :exit, _reason -> {:error, :callback_failed}
-    :throw, _reason -> {:error, :callback_failed}
   end
 
   defp build_proof(report, holder_public_key, proof_id, issued_at) do
@@ -1602,7 +1460,7 @@ defmodule BoundedAuthorityReportAdapter do
   # missing/malformed field); BAP's producer validates SEMANTICS (identifier grammar, time
   # coherence, the 32-byte holder_thumbprint, operation shape) and a semantic violation
   # surfaces as {:producer_error, :invalid}. key_id is NEVER read from grant_input: it
-  # comes from the handle's signing_identity/1 snapshot (the _key_id param), so a caller
+  # comes from the handle's key snapshot (the _key_id param), so a caller
   # :key_id smuggled into the map is silently ignored.
   defp build_grant(grant_input, key_id) when is_map(grant_input) do
     with {:ok, issuer} <- required_grant_binary(grant_input, :issuer),
@@ -1683,12 +1541,11 @@ defmodule BoundedAuthorityReportAdapter do
 
   # The transition's content is validated for presence + shape HERE (clean :invalid_transition
   # on a missing/malformed field; next_public_key is pre-checked for 32 bytes: the
-  # adapter pre-checks PUBLIC KEYS for 32 bytes, the way resolve_public_key/1 +
-  # resolve_key_identity/1 do; digests like grant's holder_thumbprint defer to BAP). BAP's
+  # adapter pre-checks PUBLIC KEYS for 32 bytes, before calling the producer; digests like grant's holder_thumbprint defer to BAP). BAP's
   # producer validates SEMANTICS: identifier grammar, time bounds, and distinct_fingerprints
   # (a self-transition where next_public_key == current_public_key surfaces here as
   # {:producer_error, :invalid}). current_{key_id, public_key} come from the handle's atomic
-  # key_identity/1 snapshot (the _current_* params), so a caller :current_key_id /
+  # key snapshot (the _current_* params), so a caller :current_key_id /
   # :current_public_key smuggled into the map is silently ignored.
   defp build_key_transition(transition_input, current_key_id, current_public_key)
        when is_map(transition_input) do
@@ -1744,24 +1601,6 @@ defmodule BoundedAuthorityReportAdapter do
     end
   end
 
-  defp sign_via_handle({module, handle}, message) do
-    # `key_handle` shape is validated upstream by resolve_public_key/1 (the only
-    # path here is through the `with` after a successful resolve), so the handle
-    # is guaranteed a valid {atom, term} 2-tuple. The callback itself is still
-    # caller-supplied, so wrap it the same way (a raise inside sign/2 maps to
-    # :signing_failed rather than escaping).
-    case safe_callback(module, :sign, [message, handle]) do
-      {:ok, signature} when is_binary(signature) and byte_size(signature) == 64 ->
-        {:ok, signature}
-
-      # A signature that isn't a 64-byte binary (short, wrong type, or the
-      # callback returned a non-{:ok,_}/{:error,_} shape like :ok / nil / a bare
-      # binary) is a callback contract violation -> :signing_failed, never a raise.
-      _callback_contract_violation ->
-        {:error, :signing_failed}
-    end
-  end
-
   # Options at the boundary (BoundedAuthorityReportAdapter.Options), before any callback: a
   # plain map or a keyword list with only the keys this kind of entry point accepts, each
   # with a value of the right kind. Anything else is the entry point's closed input error;
@@ -1804,88 +1643,26 @@ defmodule BoundedAuthorityReportAdapter do
   end
 
   @doc """
-  Signs `message` with the handle's private key and returns the raw 64-byte signature.
+  Signs the exact message using the immutable version identified by the reference.
 
-  Under this module's entry points the signature is Ed25519. Under
-  `BoundedAuthorityReportAdapter.V3` it is ES256 in the raw `r || s` form of RFC 7518
-  §3.4: two 32-byte big-endian integers. A DER-encoded ECDSA signature (what
-  `:crypto.sign/4` returns) is refused, so convert it first; a high-S signature is
-  accepted and converted to low-S.
-
-  The adapter checks the returned signature against the handle's public key before it
-  uses it. Any return other than `{:ok, <<_::512>>}` is `{:error, :signing_failed}`.
+  Before using the key, the custodian must confirm the version allows the purpose and
+  `BoundedAuthorityReportAdapter.Custody.purpose(message)` returns that same purpose.
+  Return a raw 64-byte Ed25519 signature or ES256 signature in `r || s` form.
   """
-  @callback sign(message :: binary(), handle :: term()) ::
+  @callback sign(purpose :: Custody.purpose(), message :: binary(), reference :: term()) ::
               {:ok, binary()} | {:error, term()}
 
   @doc """
-  Returns the handle's public key: a raw 32-byte Ed25519 key under this module's entry
-  points, or a 65-byte uncompressed SEC1 P-256 point (`0x04 || x || y`) under
-  `BoundedAuthorityReportAdapter.V3`. The key's shape selects the surface: each surface
-  accepts its own shape and refuses the other.
+  Reads a key id, public key, allowed purposes and immutable reference from one version.
 
-  An Ed25519 key must also pass the protocol's strict acceptance rule
-  (`BoundedAuthorityProtocol.Ed25519.acceptable_public_key?/1`): a canonical encoding of a
-  point on the curve that is not one of the eight small-order points. A P-256 key must be
-  on the curve. Any other key is refused with `{:error, :invalid_key_handle}` before
-  `sign/2` is called. The same rules apply to the keys `key_identity/1` and
-  `signing_identity/1` return.
-  """
-  @callback public_key(handle :: term()) :: {:ok, binary()} | {:error, term()}
-
-  @doc """
-  Returns the RFC 7638 thumbprint of the handle's public key, as the raw 32-byte SHA-256
-  digest: over the OKP members (`{"crv":"Ed25519","kty":"OKP","x":X}`) for an Ed25519
-  key, or the EC members (`{"crv":"P-256","kty":"EC","x":X,"y":Y}`) for a P-256 key. An
-  issuer puts this value in a grant's `cnf.jkt`.
-
-  No entry point calls this callback. It lets callers check a handle against a grant, and
-  `mix bounded_authority_report_adapter.doctor` checks it against `public_key/1`. Compute
-  it from the public key with `BoundedAuthorityReportAdapter.public_key_thumbprint/1`.
-  """
-  @callback thumbprint(handle :: term()) :: {:ok, binary()} | {:error, term()}
-
-  @doc """
-  Returns the key's registry id and its public key, `{key_id, public_key}`, from one
-  read. The key id must be a non-empty string; the public key follows the rules of
-  `c:public_key/1`.
-
-  Optional. `sign_anchor/3`, `sign_key_transition/3` and `sign_content_assertion/3`
-  require it, and refuse a handle without it with `{:error, :invalid_key_handle}`.
-  Return both values from one read of your key store: a handle that reads them
-  separately can return the id of one key version and the public key of the next.
-  """
-  @callback key_identity(handle :: term()) ::
-              {:ok, {key_id :: binary(), public_key :: binary()}} | {:error, term()}
-
-  @doc """
-  Returns the key's declared role, registry id and public key,
-  `{role, key_id, public_key}`, from one read. The role is `:issuer` or `:holder`.
-
-  Optional. Only `sign_grant/3` requires it, and it signs only when the role is
-  `:issuer`; a handle without this callback, or one that declares `:holder`, gets
-  `{:error, :invalid_key_handle}` before `sign/2` is called. The adapter cannot check that
-  the declaration is true; see `sign_grant/3` for what the gate does and does not
-  guarantee.
-  """
-  @callback signing_identity(handle :: term()) ::
-              {:ok, {:issuer | :holder, key_id :: binary(), public_key :: binary()}}
-              | {:error, term()}
-
-  @doc """
-  Captures the key ID, public key and opaque reference to the same immutable signing version
-  in one read. The reference contains no private key bytes. The adapter passes it to
-  `c:sign/2`, which must sign using exactly that version or return an error. Content
-  signing verifies against the captured public key without consulting the key store again.
-
-  Optional. Required for action approval signing and ES256 content-assertion signing. For
-  Ed25519 action approval signing, the captured public key must also be torsion free
-  (`BoundedAuthorityProtocol.Ed25519.torsion_free?/1`); otherwise signing returns
-  `{:error, :invalid_key_handle}` without calling `c:sign/2`.
+  The key id is nonempty. The public key is a raw 32-byte Ed25519 key or an
+  uncompressed 65-byte SEC1 P-256 point. The reference is opaque and contains no
+  private key bytes. An empty purpose list permits no signing. If rotation retires
+  the referenced version, `c:sign/3` must refuse the request.
   """
   @callback key_snapshot(handle :: term()) ::
-              {:ok, {key_id :: binary(), public_key :: binary(), signing_reference :: term()}}
+              {:ok,
+               {key_id :: binary(), public_key :: binary(), purposes :: [Custody.purpose()],
+                reference :: term()}}
               | {:error, term()}
-
-  @optional_callbacks [key_identity: 1, signing_identity: 1, key_snapshot: 1]
 end

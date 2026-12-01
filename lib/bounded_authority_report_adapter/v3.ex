@@ -9,16 +9,16 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   signing path (resolve the key, sign through the handle, verify, assemble through the
   protocol package). The differences are the suite's:
 
-    * **P-256 keys.** `public_key/1`, `key_identity/1` and `signing_identity/1` return the
+    * **P-256 keys.** `key_snapshot/1` returns the
       65-byte uncompressed SEC1 point (`0x04 || x || y`). It must be on the curve (checked
       with the protocol package's `BoundedAuthorityProtocol.V3.EcJwk.encode_public/2`). An
       Ed25519 key, or any other shape, is refused with `{:error, :invalid_key_handle}`
-      before `sign/2` is called; the major-1 entry points refuse a P-256 key the same way.
-    * **Raw signatures.** `sign/2` returns the raw `r || s` form of RFC 7518 §3.4: exactly
+      before `sign/3` is called; the major-1 entry points refuse a P-256 key the same way.
+    * **Raw signatures.** `sign/3` returns the raw `r || s` form of RFC 7518 §3.4: exactly
       64 bytes, two 32-byte big-endian integers. A DER signature (what `:crypto.sign/4`
       returns for ECDSA) is refused with `{:error, :signing_failed}`; convert it in the
       handle.
-    * **Low-S is the adapter's job.** After `sign/2` returns, the adapter checks that
+    * **Low-S is the adapter's job.** After `sign/3` returns, the adapter checks that
       `0 < r < n` and `0 < s < n`, replaces `s` with `n - s` when `s > n/2`, and verifies
       the result against the public key. A handle that returns high-S still produces a
       conforming compact. The signature in the compact can therefore differ from the one
@@ -38,50 +38,45 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
   The function examples below continue the README's quick start (they use its `now` and
   `alias BoundedAuthorityProtocol.V1`) and this development handle, which derives each
-  P-256 key from its name in process. Never use it in production. Its `sign/2` shows the
+  P-256 key from its name in process. Never use it in production. Its `sign/3` shows the
   conversion every P-256 handle needs: OTP returns DER, and the adapter wants raw
   `r || s`.
 
   ```elixir
   defmodule MyApp.DevP256Key do
-    @moduledoc "Development only: derives a P-256 key from its name. Never use in production."
+    @moduledoc "Development only: derives a P-256 key from its label. Never use in production."
     @behaviour BoundedAuthorityReportAdapter
 
-    @impl true
-    def sign(message, {_role, name}) do
-      der = :crypto.sign(:ecdsa, :sha256, message, [private_key(name), :prime256v1])
-      # DER: SEQUENCE { INTEGER r, INTEGER s }. Re-encode as two 32-byte integers.
-      <<0x30, _length, 0x02, r_size, r::binary-size(r_size), 0x02, s_size,
-        s::binary-size(s_size)>> = der
+    alias BoundedAuthorityReportAdapter.Custody
 
-      {:ok,
-       <<:binary.decode_unsigned(r)::unsigned-big-256,
-         :binary.decode_unsigned(s)::unsigned-big-256>>}
+    @impl true
+    def key_snapshot({kind, name} = reference),
+      do: {:ok, {name, public_key_of(reference), purposes(kind), reference}}
+
+    @impl true
+    def sign(purpose, message, {kind, _name} = reference) do
+      with true <- purpose in purposes(kind),
+           {:ok, ^purpose} <- Custody.purpose(message) do
+        der = :crypto.sign(:ecdsa, :sha256, message, [private_key(reference), :prime256v1])
+        BoundedAuthorityProtocol.Es256.der_to_raw(der)
+      else
+        _ -> {:error, :purpose_mismatch}
+      end
     end
 
-    @impl true
-    def public_key({_role, name}), do: {:ok, public_key_of(name)}
-
-    @impl true
-    def thumbprint({_role, name}),
-      do: BoundedAuthorityReportAdapter.public_key_thumbprint(public_key_of(name))
-
-    @impl true
-    def key_identity({_role, name}), do: {:ok, {name, public_key_of(name)}}
-
-    @impl true
-    def key_snapshot({_role, name} = version), do: {:ok, {name, public_key_of(name), version}}
-
-    @impl true
-    def signing_identity({role, name}), do: {:ok, {role, name, public_key_of(name)}}
+    defp purposes(:issuer), do: [:grant]
+    defp purposes(:holder), do: [:holder_proof, :chain_anchor, :key_transition,
+      :content_assertion, :diagnostic_probe]
+    defp purposes(:reviewer), do: [:action_approval]
 
     # A P-256 private key is a scalar in [1, n - 1]; a SHA-256 digest is below n with
     # overwhelming probability, which is good enough for a development handle.
-    defp private_key(name), do: :crypto.hash(:sha256, "development only: " <> name)
+    defp private_key({kind, name}),
+      do: :crypto.hash(:sha256, "development only: " <> Atom.to_string(kind) <> ":" <> name)
 
-    defp public_key_of(name) do
+    defp public_key_of(reference) do
       {public_key, _private_key} =
-        :crypto.generate_key(:ecdh, :prime256v1, private_key(name))
+        :crypto.generate_key(:ecdh, :prime256v1, private_key(reference))
 
       public_key
     end
@@ -89,7 +84,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
   ec_issuer = {MyApp.DevP256Key, {:issuer, "ec-issuer-key-1"}}
   ec_holder = {MyApp.DevP256Key, {:holder, "ec-holder-key-1"}}
-  {:ok, ec_holder_thumbprint} = MyApp.DevP256Key.thumbprint({:holder, "ec-holder-key-1"})
+  {:ok, {_, ec_holder_public, _, _}} = MyApp.DevP256Key.key_snapshot({:holder, "ec-holder-key-1"})
+  {:ok, ec_holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(ec_holder_public)
 
   {:ok, %{grant: ec_grant}} =
     BoundedAuthorityReportAdapter.V3.sign_grant(
@@ -119,6 +115,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   alias BoundedAuthorityProtocol.V3
   alias BoundedAuthorityReportAdapter, as: Adapter
   alias BoundedAuthorityReportAdapter.ContentSigner
+  alias BoundedAuthorityReportAdapter.Custody
   alias BoundedAuthorityReportAdapter.Options
   alias BoundedAuthorityReportAdapter.Telemetry
 
@@ -315,7 +312,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   through unchanged. A verifier checks the pair with
   `BoundedAuthorityProtocol.V3.check_envelope/2`.
 
-  Before calling `sign/2`, the adapter compares the grant's holder thumbprint with
+  Before calling `sign/3`, the adapter compares the grant's holder thumbprint with
   the resolved public key and checks the proof's issue time against the grant window.
   Issuer trust, verification time and current revocation remain verifier and host checks.
 
@@ -330,12 +327,12 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
     * `:invalid_report`: as for `BoundedAuthorityReportAdapter.sign_report/3`, or
       `grant_compact` is not a contract-major-3 grant.
-    * `:invalid_key_handle`: the handle is not a `{module, term}` pair, or `public_key/1`
+    * `:invalid_key_handle`: the handle is not a `{module, term}` pair, or `key_snapshot/1`
       failed or returned something other than a 65-byte P-256 point on the curve.
     * `:holder_key_mismatch`: the handle's public key does not match the grant's holder thumbprint.
     * `:grant_window_mismatch`: the proof's issue time is outside the grant's
       validity window, from `nbf` (inclusive) to `exp` (exclusive).
-    * `:signing_failed`: `sign/2` failed, returned something other than 64 bytes
+    * `:signing_failed`: `sign/3` failed, returned something other than 64 bytes
       (a DER signature, for example), returned `r` or `s` out of range, or returned a
       signature that does not verify against the public key.
     * `{:producer_error, :invalid}`: the protocol package refused the proof.
@@ -358,7 +355,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   {:ok, %{grant: ^ec_grant, proof: ec_proof}} =
     BoundedAuthorityReportAdapter.V3.sign_report(ec_report, ec_holder, %{issued_at: now})
 
-  {:ok, ec_issuer_public_key} = MyApp.DevP256Key.public_key({:issuer, "ec-issuer-key-1"})
+  {:ok, {_, ec_issuer_public_key, _, _}} = MyApp.DevP256Key.key_snapshot({:issuer, "ec-issuer-key-1"})
 
   {:ok, _facts} =
     BoundedAuthorityProtocol.V3.check_envelope(
@@ -403,12 +400,13 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     proof_id = Map.get(opts, :proof_id) || generate_uuid()
 
     with {:ok, report, grant} <- validate_report(report),
-         {:ok, holder_public_key} <- resolve_public_key(key_handle),
+         {:ok, %{public_key: holder_public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :p256, :holder_proof),
          proof = build_proof(report, holder_public_key, proof_id, issued_at),
          {:ok, signing_input} <- produce_proof_signing_input(proof, bounds),
          :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
          {:ok, proof_compact} <-
-           sign_and_assemble(key_handle, signing_input, holder_public_key, bounds) do
+           sign_and_assemble(snapshot, signing_input, bounds) do
       {:ok, %{grant: report.grant_compact, proof: proof_compact}}
     end
   end
@@ -420,10 +418,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   `BoundedAuthorityProtocol.V3.verify_grant/3`, or with a holder proof through
   `BoundedAuthorityProtocol.V3.check_envelope/2`.
 
-  The issuer-role gate is the major-1 surface's (see
-  `BoundedAuthorityReportAdapter.sign_grant/3`): the handle's `signing_identity/1` must
-  return `{:issuer, key_id, public_key}` with a P-256 public key, and the grant's `kid` is
-  that `key_id`. There is no role-attestation gate on this surface.
+  The key version must allow `:grant`. The grant header uses the snapshot's key id.
+  The Ed25519 role-attestation option applies only to the major-1 suite.
 
   ## Parameters
 
@@ -431,7 +427,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
       `:operations` a non-empty list of `BoundedAuthorityProtocol.V3.Operation` structs and
       `:holder_thumbprint` the holder's raw 32-byte RFC 7638 thumbprint (over the EC
       members for a P-256 holder key).
-    * `key_handle`: the issuer's P-256 handle; calls `signing_identity/1` and `sign/2`.
+    * `key_handle`: the issuer's P-256 handle; calls `key_snapshot/1` and `sign/3`.
     * `opts`: a map or a keyword list with `:bounds`, passed unchanged to the protocol
       package; default `%{}`. Options follow the rules in
       `BoundedAuthorityReportAdapter`'s "Options" section.
@@ -441,8 +437,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     * `:invalid_grant`: as for `BoundedAuthorityReportAdapter.sign_grant/3`, including
       invalid options (see "Options" in `BoundedAuthorityReportAdapter`).
     * `:invalid_key_handle`: the handle is not a `{module, term}` pair, has no
-      `signing_identity/1`, declares a role other than `:issuer`, or returned a malformed
-      snapshot or a key that is not a 65-byte P-256 point on the curve.
+      `key_snapshot/1`, or returned a malformed snapshot or one that lacks `:grant`.
     * `:invalid_role_attestation`: `opts` contains `:role_attestation` (as a map key or a
       keyword), whatever its value. The option is refused here, not ignored.
     * `:signing_failed`: as for `sign_report/3` on this surface.
@@ -490,11 +485,12 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     if Map.has_key?(opts, :role_attestation) do
       {:error, :invalid_role_attestation}
     else
-      with {:ok, {key_id, public_key}} <- resolve_signing_identity(key_handle),
+      with {:ok, %{key_id: key_id} = snapshot} <-
+             Custody.snapshot(key_handle, :p256, :grant),
            {:ok, grant} <- build_grant(grant_input, key_id),
            {:ok, signing_input} <- produce_grant_signing_input(grant, bounds),
            {:ok, grant_compact} <-
-             sign_and_assemble(key_handle, signing_input, public_key, bounds) do
+             sign_and_assemble(snapshot, signing_input, bounds) do
         {:ok, %{grant: grant_compact}}
       end
     end
@@ -506,7 +502,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   Returns `{:ok, %{anchor: anchor_compact}}`. A verifier checks it with
   `BoundedAuthorityProtocol.V3.verify_historical_anchor/3`. As on the major-1 surface
   (`BoundedAuthorityReportAdapter.sign_anchor/3`), the key id and public key come from
-  one `key_identity/1` call, and key material in the input is ignored.
+  one `key_snapshot/1` call, and key material in the input is ignored.
 
   ## Parameters
 
@@ -517,7 +513,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
     * `:invalid_anchor`: as for `BoundedAuthorityReportAdapter.sign_anchor/3`.
     * `:invalid_key_handle`: the handle is not a `{module, term}` pair, has no
-      `key_identity/1`, or returned an empty key id or a key that is not a 65-byte P-256
+      `key_snapshot/1`, or returned an empty key id or a key that is not a 65-byte P-256
       point on the curve.
     * `:signing_failed`: as for `sign_report/3` on this surface.
     * `{:producer_error, :invalid}`: the protocol package refused the anchor.
@@ -551,11 +547,12 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     bounds = Map.get(opts, :bounds, %{})
     anchored_at = Map.get(opts, :anchored_at, System.system_time(:second))
 
-    with {:ok, {key_id, public_key}} <- resolve_key_identity(key_handle),
+    with {:ok, %{key_id: key_id, public_key: public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :p256, :chain_anchor),
          {:ok, anchor} <- build_anchor(anchor_input, public_key, key_id, anchored_at),
          {:ok, signing_input} <- produce_anchor_signing_input(anchor, bounds),
          {:ok, anchor_compact} <-
-           sign_and_assemble(key_handle, signing_input, public_key, bounds) do
+           sign_and_assemble(snapshot, signing_input, bounds) do
       {:ok, %{anchor: anchor_compact}}
     end
   end
@@ -567,7 +564,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   Returns `{:ok, %{key_transition: compact}}`. A verifier checks it with
   `BoundedAuthorityProtocol.V3.verify_key_transition/4`. As on the major-1 surface
   (`BoundedAuthorityReportAdapter.sign_key_transition/3`), the current key's id and public
-  key come from one `key_identity/1` call and no role is checked. The successor must also
+  key come from one `key_snapshot/1` call. The version must allow `:key_transition`. The successor must also
   be a P-256 key.
 
   ## Parameters
@@ -589,7 +586,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   ## Example
 
   ```elixir
-  {:ok, next_public_key} = MyApp.DevP256Key.public_key({:holder, "ec-chain-key-2"})
+  {:ok, {_, next_public_key, _, _}} = MyApp.DevP256Key.key_snapshot({:holder, "ec-chain-key-2"})
 
   {:ok, %{key_transition: _compact}} =
     BoundedAuthorityReportAdapter.V3.sign_key_transition(
@@ -616,12 +613,13 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   defp do_sign_key_transition(transition_input, key_handle, opts) do
     bounds = Map.get(opts, :bounds, %{})
 
-    with {:ok, {current_key_id, current_public_key}} <- resolve_key_identity(key_handle),
+    with {:ok, %{key_id: current_key_id, public_key: current_public_key} = snapshot} <-
+           Custody.snapshot(key_handle, :p256, :key_transition),
          {:ok, transition} <-
            build_key_transition(transition_input, current_key_id, current_public_key),
          {:ok, signing_input} <- produce_key_transition_signing_input(transition, bounds),
          {:ok, compact} <-
-           sign_and_assemble(key_handle, signing_input, current_public_key, bounds) do
+           sign_and_assemble(snapshot, signing_input, bounds) do
       {:ok, %{key_transition: compact}}
     end
   end
@@ -661,6 +659,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
   {:ok, %{content_digest: ^digest}} = Content.decode_assertion(compact, %{})
   ```
+  The `bap-action-approval/1` profile is produced only by `sign_action_approval/3`.
+
   """
   @spec sign_content_assertion(
           Adapter.content_assertion_input(),
@@ -671,8 +671,9 @@ defmodule BoundedAuthorityReportAdapter.V3 do
           | {:error, Adapter.content_assertion_sign_error()}
   def sign_content_assertion(input, key_handle, opts \\ %{}) do
     Telemetry.sign_span(:content_assertion, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_content_assertion, :content_assertion) do
-        sign_content(input, key_handle, Map.get(opts, :bounds, %{}))
+      with {:ok, opts} <- normalize_opts(opts, :invalid_content_assertion, :content_assertion),
+           :ok <- ContentSigner.standalone_profile(input) do
+        sign_content(input, key_handle, Map.get(opts, :bounds, %{}), :content_assertion)
       end
     end)
   end
@@ -715,26 +716,25 @@ defmodule BoundedAuthorityReportAdapter.V3 do
           | {:error, Adapter.action_approval_sign_error()}
   def sign_action_approval(input, key_handle, opts \\ %{}) do
     Telemetry.sign_span(:action_approval, fn ->
-      ContentSigner.approval(input, opts, &sign_content(&1, key_handle, &2))
+      ContentSigner.approval(input, opts, &sign_content(&1, key_handle, &2, :action_approval))
     end)
   end
 
-  defp sign_content(input, handle, bounds) do
-    with {:ok, {key, signing_handle}} <-
-           ContentSigner.snapshot(handle, &p256_public_key/1, &safe_callback/3) do
+  defp sign_content(input, handle, bounds, purpose) do
+    with {:ok, snapshot} <- Custody.snapshot(handle, :p256, purpose) do
       ContentSigner.produce(
         input,
-        key,
+        snapshot,
         bounds,
         :es256,
-        &sign_low_s(signing_handle, &1),
+        &sign_low_s(snapshot, &1),
         &verify_es256/3
       )
     end
   end
 
-  defp sign_low_s(signing_handle, message) do
-    with {:ok, signature} <- sign_via_handle(signing_handle, message) do
+  defp sign_low_s(snapshot, message) do
+    with {:ok, signature} <- Custody.sign(snapshot, message) do
       canonicalize_low_s(signature)
     end
   end
@@ -754,29 +754,14 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   # past the resolver arithmetic on a stricter backend.
   # ---------------------------------------------------------------------------
 
-  defp sign_and_assemble(key_handle, signing_input, public_key, bounds) do
-    with {:ok, signature} <- sign_via_handle(key_handle, signing_input.message),
+  defp sign_and_assemble(snapshot, signing_input, bounds) do
+    with {:ok, signature} <- Custody.sign(snapshot, signing_input.message),
          {:ok, canonical} <- canonicalize_low_s(signature),
-         :ok <- verify_es256(signing_input.message, canonical, public_key) do
+         :ok <- verify_es256(signing_input.message, canonical, snapshot.public_key) do
       case V3.assemble_compact(signing_input, canonical, bounds) do
         {:ok, compact} -> {:ok, compact}
         {:error, :invalid} -> {:error, {:producer_error, :invalid}}
       end
-    end
-  end
-
-  defp sign_via_handle({module, handle}, message) do
-    # The 64-byte width guard admits both suites' signatures (Ed25519 and
-    # raw r || s are each exactly 64 bytes). The per-suite verification
-    # below is the real discriminator. A DER return (71
-    # bytes, 0x30-led; a 64-byte DER is also constructible) can only be
-    # closed by the scalar checks + verify, never by width alone.
-    case safe_callback(module, :sign, [message, handle]) do
-      {:ok, signature} when is_binary(signature) and byte_size(signature) == 64 ->
-        {:ok, signature}
-
-      _callback_contract_violation ->
-        {:error, :signing_failed}
     end
   end
 
@@ -857,88 +842,6 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   defp unsigned_big_32(int) do
     bytes = :binary.encode_unsigned(int)
     String.duplicate(<<0>>, @scalar_bytes - byte_size(bytes)) <> bytes
-  end
-
-  # ---------------------------------------------------------------------------
-  # The v3 resolvers: the key-type discriminator. The
-  # accepted shape is EXACTLY the 65-byte uncompressed-SEC1 point, and the
-  # point must be valid: width alone does not discriminate (a secp256k1 point
-  # is also 65 bytes with an 0x04 prefix), so validation routes through the
-  # protocol package's certified arithmetic (V3.EcJwk.encode_public/2:
-  # prefix + coordinate range + on-curve). On the GRANT path this is the
-  # key's first consumer: the v3 grant bytes carry only kid and
-  # holder_thumbprint, so BAP's own producer never touches the issuer key.
-  # ---------------------------------------------------------------------------
-
-  defp resolve_public_key({module, handle}) when is_atom(module) do
-    case safe_callback(module, :public_key, [handle]) do
-      {:ok, public_key} -> p256_public_key(public_key)
-      _malformed_or_failed -> {:error, :invalid_key_handle}
-    end
-  end
-
-  defp resolve_public_key(_handle), do: {:error, :invalid_key_handle}
-
-  defp resolve_key_identity({module, handle}) when is_atom(module) do
-    case safe_callback(module, :key_identity, [handle]) do
-      {:ok, {key_id, public_key}}
-      when is_binary(key_id) and byte_size(key_id) > 0 ->
-        case p256_public_key(public_key) do
-          {:ok, public_key} -> {:ok, {key_id, public_key}}
-          {:error, :invalid_key_handle} = rejected -> rejected
-        end
-
-      _malformed_or_unimplemented ->
-        {:error, :invalid_key_handle}
-    end
-  end
-
-  defp resolve_key_identity(_handle), do: {:error, :invalid_key_handle}
-
-  # The grant's atomic signing identity: the issuer-role gate (the :issuer
-  # match) and the P-256 key validation applied to the SAME atomic snapshot.
-  # The role and width literals share this clause head: a wrong-width
-  # :issuer snapshot is rejected exactly like a :holder one, before sign/2.
-  defp resolve_signing_identity({module, handle}) when is_atom(module) do
-    case safe_callback(module, :signing_identity, [handle]) do
-      {:ok, {:issuer, key_id, public_key}}
-      when is_binary(key_id) and byte_size(key_id) > 0 ->
-        case p256_public_key(public_key) do
-          {:ok, public_key} -> {:ok, {key_id, public_key}}
-          {:error, :invalid_key_handle} = rejected -> rejected
-        end
-
-      _holder_role_or_malformed_or_unimplemented ->
-        {:error, :invalid_key_handle}
-    end
-  end
-
-  defp resolve_signing_identity(_handle), do: {:error, :invalid_key_handle}
-
-  # The one certified point-validation call: V3.EcJwk.encode_public/2 checks
-  # the width, the 0x04 prefix, the coordinate range, and on-curve membership
-  # by pure arithmetic. A compile-time dependency on a module outside the
-  # versioned façade, taken deliberately; if the protocol
-  # package moves it, this library stops compiling rather than silently
-  # accepting bad keys.
-  defp p256_public_key(public_key) when is_binary(public_key) and byte_size(public_key) == 65 do
-    case V3.EcJwk.encode_public(public_key, %{}) do
-      {:ok, _certified_jwk} -> {:ok, public_key}
-      {:error, :invalid} -> {:error, :invalid_key_handle}
-    end
-  end
-
-  defp p256_public_key(_wrong_shape), do: {:error, :invalid_key_handle}
-
-  defp safe_callback(module, function, args) do
-    apply(module, function, args)
-  rescue
-    _error -> {:error, :callback_failed}
-  catch
-    # A production key-handle callback (HSM / key server) that times out
-    # does so via exit/1: contain it to the closed callback-failure shape.
-    :exit, _reason -> {:error, :callback_failed}
-    :throw, _reason -> {:error, :callback_failed}
   end
 
   # ---------------------------------------------------------------------------
@@ -1188,9 +1091,9 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   defp required_transition_public_key(transition_input) do
     case Map.fetch(transition_input, :next_public_key) do
       {:ok, value} ->
-        case p256_public_key(value) do
-          {:ok, public_key} -> {:ok, public_key}
-          {:error, :invalid_key_handle} -> {:error, :invalid_transition}
+        case Custody.key_suite(value) do
+          :p256 -> {:ok, value}
+          _ -> {:error, :invalid_transition}
         end
 
       :error ->

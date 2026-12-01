@@ -154,18 +154,19 @@ defmodule EdgeAgentTest do
   # Grant + proof both match the demo issuer key the default receiver trusts.
   defp signed_envelope(opts \\ []) do
     {pub, priv} = ed25519(@holder_seed)
-    {:ok, thumb} = EdgeAgent.Handle.thumbprint({pub, priv})
+    {:ok, thumb} = BoundedAuthorityReportAdapter.public_key_thumbprint(pub)
     {grant_compact, _issuer_pub} = EdgeAgent.DemoIssuer.signed_grant(thumb)
 
     invocation_id = "00000000-0000-4000-8000-000000000001"
     nonce = Keyword.get(opts, :nonce, "demo-nonce-0001")
 
     {:ok, %{proof: proof}} =
-      BoundedAuthorityReportAdapter.sign_report(
-        report(grant_compact, invocation_id, nonce),
-        {EdgeAgent.Handle, {pub, priv}},
-        %{}
-      )
+      EdgeAgent.Handle.with_key("fixture-holder", {pub, priv}, [:holder_proof], fn handle ->
+        BoundedAuthorityReportAdapter.sign_report(
+          report(grant_compact, invocation_id, nonce),
+          handle
+        )
+      end)
 
     {grant_compact, proof, invocation_id, nonce}
   end
@@ -175,7 +176,7 @@ defmodule EdgeAgentTest do
   defp stranger_signed_envelope do
     {holder_pub, _holder_priv} = ed25519(@holder_seed)
     {stranger_pub, stranger_priv} = ed25519(@stranger_seed)
-    {:ok, holder_thumb} = EdgeAgent.Handle.thumbprint({holder_pub, nil})
+    {:ok, holder_thumb} = BoundedAuthorityReportAdapter.public_key_thumbprint(holder_pub)
     {grant_compact, _issuer_pub} = EdgeAgent.DemoIssuer.signed_grant(holder_thumb)
 
     invocation_id = "00000000-0000-4000-8000-000000000002"
@@ -195,7 +196,10 @@ defmodule EdgeAgentTest do
       )
 
     {:ok, signing_input} = V1.proof_signing_input(proof_input, %{})
-    {:ok, signature} = EdgeAgent.Handle.sign(signing_input.message, {stranger_pub, stranger_priv})
+
+    signature =
+      :crypto.sign(:eddsa, :none, signing_input.message, [stranger_priv, :ed25519])
+
     {:ok, proof} = V1.assemble_compact(signing_input, signature)
 
     {grant_compact, proof, invocation_id, nonce}

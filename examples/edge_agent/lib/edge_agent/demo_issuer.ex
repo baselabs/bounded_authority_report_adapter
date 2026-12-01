@@ -19,30 +19,6 @@ defmodule EdgeAgent.DemoIssuer do
 
   alias BoundedAuthorityProtocol.V1
 
-  defmodule Key do
-    @moduledoc """
-    DEMO-ONLY issuer key handle. The handle term is `{key_id, {public_key, private_key}}`;
-    `signing_identity/1` declares the `:issuer` role that `sign_grant/3` requires. A
-    production issuer handle forwards these calls to the authority service's key custody.
-    """
-    @behaviour BoundedAuthorityReportAdapter
-
-    @impl true
-    def sign(message, {_key_id, {_public_key, private_key}}),
-      do: {:ok, :crypto.sign(:eddsa, :none, message, [private_key, :ed25519])}
-
-    @impl true
-    def public_key({_key_id, {public_key, _private_key}}), do: {:ok, public_key}
-
-    @impl true
-    def thumbprint({_key_id, {public_key, _private_key}}),
-      do: BoundedAuthorityReportAdapter.public_key_thumbprint(public_key)
-
-    @impl true
-    def signing_identity({key_id, {public_key, _private_key}}),
-      do: {:ok, {:issuer, key_id, public_key}}
-  end
-
   @doc """
   Returns the demo issuer keypair (deterministic seed: never a production key).
   A production issuer's key is custodied by the authority runtime, not derived
@@ -73,8 +49,13 @@ defmodule EdgeAgent.DemoIssuer do
       ]
     }
 
-    issuer = {Key, {Keyword.get(opts, :key_id, cfg(:issuer_key_id)), keypair}}
-    {:ok, %{grant: compact}} = BoundedAuthorityReportAdapter.sign_grant(grant_input, issuer)
+    key_id = Keyword.get(opts, :key_id, cfg(:issuer_key_id))
+
+    {:ok, %{grant: compact}} =
+      EdgeAgent.Handle.with_key(key_id, keypair, [:grant], fn issuer ->
+        BoundedAuthorityReportAdapter.sign_grant(grant_input, issuer)
+      end)
+
     {compact, issuer_public_key}
   end
 

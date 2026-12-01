@@ -36,7 +36,7 @@ Add the package to `deps/0` in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:bounded_authority_report_adapter, "~> 1.5"}
+    {:bounded_authority_report_adapter, "~> 2.0"}
   ]
 end
 ```
@@ -54,37 +54,35 @@ same calls to your HSM or KMS.
 
 ```elixir
 defmodule MyApp.DevKey do
-  @moduledoc "Development only: derives an Ed25519 key from its name. Never use in production."
+  @moduledoc "Development only: derives an Ed25519 key from its label. Never use in production."
   @behaviour BoundedAuthorityReportAdapter
 
-  # The handle term is {role, name}. The role matters only to sign_grant/3.
-  @impl true
-  def sign(message, {_role, name}),
-    do: {:ok, :crypto.sign(:eddsa, :none, message, [private_key(name), :ed25519])}
+  alias BoundedAuthorityReportAdapter.Custody
 
   @impl true
-  def public_key({_role, name}), do: {:ok, public_key_of(name)}
-
-  # The raw RFC 7638 thumbprint: the value a grant's holder_thumbprint carries.
-  @impl true
-  def thumbprint({_role, name}),
-    do: BoundedAuthorityReportAdapter.public_key_thumbprint(public_key_of(name))
-
-  # Key id and public key in one call, so a rotating key store cannot split them.
-  @impl true
-  def key_identity({_role, name}), do: {:ok, {name, public_key_of(name)}}
+  def key_snapshot({kind, name} = reference),
+    do: {:ok, {name, public_key_of(reference), purposes(kind), reference}}
 
   @impl true
-  def key_snapshot({_role, name} = version), do: {:ok, {name, public_key_of(name), version}}
+  def sign(purpose, message, {kind, _name} = reference) do
+    with true <- purpose in purposes(kind),
+         {:ok, ^purpose} <- Custody.purpose(message) do
+      {:ok, :crypto.sign(:eddsa, :none, message, [private_key(reference), :ed25519])}
+    else
+      _ -> {:error, :purpose_mismatch}
+    end
+  end
 
-  # Role, key id and public key in one call. sign_grant/3 requires the :issuer role.
-  @impl true
-  def signing_identity({role, name}), do: {:ok, {role, name, public_key_of(name)}}
+  defp purposes(:issuer), do: [:grant]
+  defp purposes(:holder), do: [:holder_proof, :loopback_proof, :chain_anchor, :key_transition,
+    :content_assertion, :diagnostic_probe]
+  defp purposes(:reviewer), do: [:action_approval]
 
-  defp private_key(name), do: :crypto.hash(:sha256, "development only: " <> name)
+  defp private_key({kind, name}),
+    do: :crypto.hash(:sha256, "development only: " <> Atom.to_string(kind) <> ":" <> name)
 
-  defp public_key_of(name) do
-    {public_key, _private_key} = :crypto.generate_key(:eddsa, :ed25519, private_key(name))
+  defp public_key_of(reference) do
+    {public_key, _private_key} = :crypto.generate_key(:eddsa, :ed25519, private_key(reference))
     public_key
   end
 end
@@ -101,7 +99,8 @@ holder = {MyApp.DevKey, {:holder, "holder-key-1"}}
 now = System.system_time(:second)
 
 # 1. Issuer: grant the holder's key the "archive_document" operation for one hour.
-{:ok, holder_thumbprint} = MyApp.DevKey.thumbprint({:holder, "holder-key-1"})
+{:ok, {_, holder_public, _, _}} = MyApp.DevKey.key_snapshot({:holder, "holder-key-1"})
+{:ok, holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(holder_public)
 
 {:ok, %{grant: grant}} =
   BoundedAuthorityReportAdapter.sign_grant(
@@ -138,7 +137,7 @@ raw_body = ~s({"document":"minutes-2026-10-01.pdf"})
   )
 
 # 3. Verifier: rebuild the expected request and check grant and proof together.
-{:ok, issuer_public_key} = MyApp.DevKey.public_key({:issuer, "issuer-key-1"})
+{:ok, {_, issuer_public_key, _, _}} = MyApp.DevKey.key_snapshot({:issuer, "issuer-key-1"})
 
 {:ok, facts} =
   V1.check_envelope(
@@ -173,15 +172,15 @@ replay identities through its durable execution record. See [Framework integrati
 
 ## What it signs
 
-| Function | Object | Callbacks it uses | Verify with |
+| Function | Object | Custody purpose | Verify with |
 |---|---|---|---|
-| `sign_report/3` | holder proof (the grant passes through unchanged) | `sign/2`, `public_key/1` | `V1.check_envelope/2` |
-| `sign_local_loopback_report/3` | local-loopback development proof (`ba+loopback-proof`) | `sign/2`, `public_key/1` | `LocalLoopbackHttp.V1.check_envelope/2` |
-| `sign_grant/3` | capability grant (issuer role only) | `sign/2`, `signing_identity/1` | `V1.verify_grant/3` |
-| `sign_anchor/3` | consumption-chain boundary anchor | `sign/2`, `key_identity/1` | `V1.verify_historical_anchor/3` |
-| `sign_key_transition/3` | historical-key transition | `sign/2`, `key_identity/1` | `V1.verify_key_transition/4` |
-| `sign_content_assertion/3` | content assertion (`ba+content-assertion`) | `sign/2`, `key_identity/1` | `ContentAssertion.V1.verify_assertion/2` |
-| `sign_action_approval/3` | action approval record and assertion | `sign/2`, `key_snapshot/1` | `ActionApproval.V1.verify_eddsa/3` |
+| `sign_report/3` | holder proof (the grant passes through unchanged) | `:holder_proof` | `V1.check_envelope/2` |
+| `sign_local_loopback_report/3` | local-loopback development proof (`ba+loopback-proof`) | `:loopback_proof` | `LocalLoopbackHttp.V1.check_envelope/2` |
+| `sign_grant/3` | capability grant | `:grant` | `V1.verify_grant/3` |
+| `sign_anchor/3` | consumption-chain boundary anchor | `:chain_anchor` | `V1.verify_historical_anchor/3` |
+| `sign_key_transition/3` | historical-key transition | `:key_transition` | `V1.verify_key_transition/4` |
+| `sign_content_assertion/3` | content assertion (`ba+content-assertion`) | `:content_assertion` | `ContentAssertion.V1.verify_assertion/2` |
+| `sign_action_approval/3` | action approval record and assertion | `:action_approval` | `ActionApproval.V1.verify_eddsa/3` |
 
 These take Ed25519 keys (contract-major 1). `BoundedAuthorityReportAdapter.V3` provides
 `sign_report/3`, `sign_grant/3`, `sign_anchor/3`, `sign_key_transition/3`,
@@ -201,10 +200,9 @@ reasons and no values in errors. The `public_key_thumbprint/1` helper returns
 - **Key custody stays with you.** Every handle callback may reach a remote custodian.
 - **Wrong-key guard.** Every signature is verified against the handle's public key before
   it is returned; a custodian that signs with the wrong key fails as `:signing_failed`.
-- **Role gate.** `sign_grant/3` requires `:issuer` from the caller-provided
-  `signing_identity/1` callback. This is a local
-  consistency gate, not independent issuer authorization. For Ed25519 it can additionally
-  verify a role attestation against an explicitly trusted attestor.
+- **Purpose and version.** Each signer reads one key snapshot. The adapter and custodian
+  check the allowed purpose against the exact message, and the signature is checked against
+  the captured public key. Ed25519 grant signing can also verify a role attestation.
 - **Explicit profiles.** The local-loopback and content-assertion profiles are selected by
   calling their functions; nothing is inferred from URIs, headers or the environment.
 - **Signing and verification are never authorization.** Pure verification returns facts.

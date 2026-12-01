@@ -1,17 +1,10 @@
 defmodule BoundedAuthorityReportAdapter.InstallTaskTest do
-  @moduledoc """
-  The Igniter installer: scaffolds a starter key-handle that compiles clean and
-  RAISES on every callback until wired (the no-accidental-signing posture), and
-  imports the dep into the consumer's .formatter.exs.
-
-  The no-igniter fallback (a clean Mix.raise with the remedy) is exercised by
-  the smoke transcript in the ticket closeout: it compiles only when igniter
-  is absent, which is never the case in this test env.
-  """
-
   use ExUnit.Case, async: false
 
+  alias BoundedAuthorityReportAdapter.TestKeys
+  alias BoundedAuthorityReportAdapter.VersionedCustodian
   alias Igniter.Test, as: IT
+  alias Mix.Tasks.BoundedAuthorityReportAdapter.Doctor
 
   defp run_install do
     IT.test_project()
@@ -21,16 +14,57 @@ defmodule BoundedAuthorityReportAdapter.InstallTaskTest do
     ])
   end
 
-  test "scaffolds a starter handle that declares the behaviour and raises until wired" do
+  test "scaffolds a warning-free custody module and a wired version passes the doctor" do
     IT.assert_creates(run_install(), "lib/my_app/holder_key.ex", fn content ->
       assert content =~ "@behaviour BoundedAuthorityReportAdapter"
+      assert content =~ ~s(raise "wire MyApp.HolderKey.key_snapshot/1)
+      assert content =~ ~s(raise "wire MyApp.HolderKey.sign/3)
 
-      assert content =~ "raise \"wire MyApp.HolderKey.sign/2",
-             "the scaffold must not sign anything until the consumer wires a key store"
+      {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_string(content) end)
+      assert [{MyApp.HolderKey, _binary}] = compiled
+      assert diagnostics == []
 
-      # All five callbacks present (the behaviour compiles warning-clean).
-      for callback <- ~w(sign public_key thumbprint key_identity signing_identity key_snapshot) do
-        assert content =~ "def #{callback}("
+      wired =
+        content
+        |> String.replace("MyApp.HolderKey", "MyApp.WiredHolderKey")
+        |> String.replace("_handle", "handle")
+        |> String.replace("_purpose, _message, _reference", "purpose, message, reference")
+        |> String.replace(
+          ~s(raise "wire MyApp.WiredHolderKey.key_snapshot/1 to your custody store"),
+          "BoundedAuthorityReportAdapter.VersionedCustodian.key_snapshot(handle)"
+        )
+        |> String.replace(
+          ~s(raise "wire MyApp.WiredHolderKey.sign/3 to your custody store"),
+          "BoundedAuthorityReportAdapter.VersionedCustodian.sign(purpose, message, reference)"
+        )
+
+      {compiled, diagnostics} = Code.with_diagnostics(fn -> Code.compile_string(wired) end)
+      assert [{MyApp.WiredHolderKey, _binary}] = compiled
+      assert diagnostics == []
+
+      {public, private} = TestKeys.holder_keypair()
+      key = %{key_id: "installer", public: public, private: private, suite: :ed25519}
+
+      store =
+        VersionedCustodian.start(key, [
+          :holder_proof,
+          :diagnostic_probe
+        ])
+
+      try do
+        assert Doctor.check(
+                 MyApp.WiredHolderKey,
+                 store,
+                 true
+               ) ==
+                 %{fatals: [], advisories: []}
+      after
+        VersionedCustodian.stop(store)
+
+        for module <- [MyApp.HolderKey, MyApp.WiredHolderKey] do
+          :code.delete(module)
+          :code.purge(module)
+        end
       end
     end)
   end

@@ -17,7 +17,7 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
   # A fixed anchor/evaluation time inside the HistoricalPublicKey validity window.
   @now 1_750_000_000
 
-  # The handle's key_id (RawKey.key_identity/1 + the anchor handles all return this).
+  # The handle's key_id (RawKey.key_snapshot/1 + the anchor handles all return this).
   @key_id "test-anchor-key-001"
 
   # A 32-byte chain hash for a non-zero sequence (the codec requires the zero hash
@@ -93,7 +93,7 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
   describe "wrong-key guard (the shared-tail verify_signature step)" do
     test "a signature signed with the wrong key yields {:error, :signing_failed}" do
       input = anchor_input()
-      # public_key/1 returns key A; sign/2 signs with key B.
+      # key_snapshot/1 returns key A; sign/3 signs with key B.
       wrong_key_handle = {AnchorWrongKeyHandle, TestKeys.holder_keypair()}
 
       assert {:error, :signing_failed} =
@@ -106,7 +106,7 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
   describe "key identity from the handle (an atomic snapshot, never trusted from the caller)" do
     test "a caller-supplied :key_id / :public_key in the anchor map are ignored" do
       # Smuggle bogus key-identifiers through the anchor map. The adapter must
-      # ignore them: {key_id, public_key} come from the handle's key_identity/1.
+      # ignore them: {key_id, public_key} come from the handle's key_snapshot/1.
       # The signed anchor therefore verifies under the HANDLE's
       # HistoricalPublicKey (key_id "test-anchor-key-001"), not under any bogus
       # caller value.
@@ -133,9 +133,7 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
                )
     end
 
-    test "a handle without key_identity/1 (proof-only) yields {:error, :invalid_key_handle}" do
-      # key_identity/1 is the optional callback; a proof-only handle does not
-      # implement it, so sign_anchor cannot resolve the signed header kid.
+    test "a proof-only key without :chain_anchor yields {:error, :invalid_key_handle}" do
       input = anchor_input()
       proof_only_handle = {CountingKeyHandle, TestKeys.holder_keypair()}
 
@@ -145,11 +143,11 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
                })
     end
 
-    test "a rotation race (atomic snapshot, then sign/2 with the rotated key) is caught at sign" do
+    test "a rotation race (atomic snapshot, then sign/3 with the rotated key) is caught at sign" do
       # A rotation race must be refused at sign time:
-      # key_identity/1 returns a consistent {key_id, pub_a} snapshot in ONE call,
-      # so kid+public_key cannot drift; it then flips state so sign/2 signs with
-      # key-b. The verify_signature guard catches the sign/2-vs-snapshot mismatch
+      # key_snapshot/1 returns a consistent {key_id, pub_a} snapshot in ONE call,
+      # so kid+public_key cannot drift; it then flips state so sign/3 signs with
+      # key-b. The verify_signature guard catches the sign/3-vs-snapshot mismatch
       # -> :signing_failed, never a silent false-success.
       {pub_a, priv_a} = :crypto.generate_key(:eddsa, :ed25519, <<201::256>>)
       {_pub_b, priv_b} = :crypto.generate_key(:eddsa, :ed25519, <<202::256>>)
@@ -178,8 +176,8 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
     end
   end
 
-  describe "exit/throw containment (safe_callback)" do
-    test "a key_identity/1 that exit/1s yields {:error, :invalid_key_handle}, not a crash" do
+  describe "exit/throw containment (custody callback)" do
+    test "a key_snapshot/1 that exit/1s yields {:error, :invalid_key_handle}, not a crash" do
       input = anchor_input()
       exiting_handle = {AnchorExitingKeyHandle, TestKeys.holder_keypair()}
 
@@ -188,8 +186,8 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
     end
   end
 
-  describe "no canonical-bytes fork (sign/2 receives exactly BAP's message)" do
-    test "the message handed to sign/2 equals V1.boundary_anchor_signing_input(anchor).message" do
+  describe "no canonical-bytes fork (sign/3 receives exactly BAP's message)" do
+    test "the message handed to sign/3 equals V1.boundary_anchor_signing_input(anchor).message" do
       input = anchor_input()
       pub = holder_pub()
       capture_handle = {AnchorCapturingKeyHandle, TestKeys.holder_keypair()}
@@ -281,7 +279,7 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
                })
     end
 
-    test "sign/2 returning {:error, _} yields {:error, :signing_failed}" do
+    test "sign/3 returning {:error, _} yields {:error, :signing_failed}" do
       failing_handle = {AnchorFailingKeyHandle, TestKeys.holder_keypair()}
 
       assert {:error, :signing_failed} =
