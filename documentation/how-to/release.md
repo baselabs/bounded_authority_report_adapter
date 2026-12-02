@@ -55,9 +55,11 @@ Run each and keep its output.
    Both the actor and the triggering actor must be allowlisted. The upload job alone uses
    the `publish` environment and can exchange a package-scoped workload token.
 4. **Supply-chain attestation of `SHA`.** The same `kci/**` qualification run builds and
-   inspects the exact package and HTML docs archives. It records the package checksum,
-   generates the release SBOM, and calls `supply-chain.yml` after the gates pass.
+   inspects the exact package and docs archives. ExDoc supplies HTML, Markdown and
+   `llms.txt` in the docs archive. Qualification records the package checksum,
+   generates the release SBOM and calls `supply-chain.yml` after the gates pass.
    The reusable workflow holds the attestation permissions. `qualified` requires both jobs.
+
    Actions retains qualification archives and release evidence for seven days.
 5. **The qualified archives are published.** Publication verifies the package attestation
    against the signer workflow and source digest before upload. The shared Hex action checks

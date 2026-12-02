@@ -173,11 +173,11 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
     String.starts_with?(source, Path.join(__DIR__, "lib") <> "/")
   end
 
-  # Release qualification builds the HTML docs with source links to the qualified commit.
+  # Release qualification builds HTML and Markdown with source links to the qualified commit.
   defp qualified_docs(docs, nil), do: docs
 
   defp qualified_docs(docs, source_ref),
-    do: Keyword.merge(docs, source_ref: source_ref, formatters: ["html"])
+    do: Keyword.merge(docs, source_ref: source_ref, formatters: ["html", "markdown"])
 
   defp docs do
     [

@@ -26,7 +26,7 @@ A report should include:
 ## Verifying a release (supply-chain provenance)
 
 For releases published using workload identity, the `kci/<sha>` run builds and checks
-the Hex package and HTML docs archives. It records the package checksum and calls the
+the Hex package and docs archives. It records the package checksum and calls the
 reusable supply-chain workflow for build-provenance and CycloneDX SBOM attestations.
 Publication verifies the qualified package attestation before upload.
 
