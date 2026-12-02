@@ -1,8 +1,7 @@
 defmodule BoundedAuthorityReportAdapter.Telemetry do
   @moduledoc """
-  The closed, value-free telemetry surface of the signing entry points: thirteen entry points
-  across the two suite surfaces, seven object kinds. The object names the kind of object
-  signed, never the entry point or the suite.
+  Emits and describes value-free signing events for Ed25519 and ES256. The object
+  identifies one of the seven kinds of signed data.
 
   The library emits events but does not attach a handler; an application sees nothing
   until it attaches one (`:telemetry.attach_many/4` or a `Telemetry.Metrics` reporter; the
@@ -52,7 +51,7 @@ defmodule BoundedAuthorityReportAdapter.Telemetry do
 
   @prefix [:bounded_authority_report_adapter, :sign]
 
-  # The single source of truth for both axes. docs/guides/telemetry.md's tables are
+  # These lists define the objects and results in the telemetry reference. Its tables are
   # diffed against these by telemetry_test.exs: a drift reds the suite.
   @objects [
     :report,

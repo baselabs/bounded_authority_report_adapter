@@ -4,7 +4,7 @@ defmodule BoundedAuthorityReportAdapter.NotebookSupport do
   @marker ~s(<!-- livebook:{"output":true} -->)
 
   def registry!(root) do
-    directory = Path.join(root, "docs/notebooks")
+    directory = Path.join(root, "documentation/tutorials/notebooks")
 
     entries =
       directory

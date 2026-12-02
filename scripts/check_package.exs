@@ -27,13 +27,13 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
   # actual file set). Keep in lockstep with mix.exs `files:`; the exact-set
   # check reds in BOTH directions the moment either side drifts.
   @expected_files MapSet.new(
-                    Path.wildcard("docs/guides/*.md") ++
-                      Path.wildcard("docs/notebooks/*") ++
+                    Path.wildcard("documentation/**/*.{md,livemd}") ++
                       [
                         ".formatter.exs",
                         "CHANGELOG.md",
                         "CODE_OF_CONDUCT.md",
                         "CONTRIBUTING.md",
+                        "documentation/tutorials/notebooks/registry.txt",
                         "IPR.md",
                         "LICENSE",
                         "NOTICE",

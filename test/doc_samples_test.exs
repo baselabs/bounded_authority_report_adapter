@@ -92,7 +92,7 @@ defmodule BoundedAuthorityReportAdapter.DocSamplesTest do
 
   test "the README and getting-started define the same development key handle" do
     [readme_handle, guide_handle] =
-      for path <- ["README.md", "docs/guides/getting-started.md"] do
+      for path <- ["README.md", "documentation/tutorials/getting-started.md"] do
         path |> blocks_of() |> Enum.find(&(&1.code =~ "defmodule MyApp.DevKey")) |> Map.get(:code)
       end
 
@@ -101,11 +101,11 @@ defmodule BoundedAuthorityReportAdapter.DocSamplesTest do
 
   test "the custody guide and notebooks execute the same plain handle setup" do
     guide =
-      "docs/guides/key-custody.md"
+      "documentation/topics/concepts/key-custody.md"
       |> blocks_of()
       |> Enum.find(&String.contains?(&1.code, "defmodule Demo.Custody"))
 
-    for path <- Path.wildcard(Path.join(@root, "docs/notebooks/*.livemd")) do
+    for path <- Path.wildcard(Path.join(@root, "documentation/tutorials/notebooks/*.livemd")) do
       setup =
         path
         |> File.read!()

@@ -16,7 +16,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicyTest do
             name: "BoundedAuthorityProtocol.V1"
           },
           %{
-            path: "docs/guides/framework-integration.md",
+            path: "documentation/how-to/framework-integration.md",
             kind: :wire_scheme,
             name: "ba_protocol_v1"
           }
@@ -35,7 +35,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicyTest do
             name: "sign_report_v2"
           },
           %{
-            path: "docs/example.md",
+            path: "documentation/example.md",
             kind: :package_source_ref,
             name: ~s(source_ref: "v\#{@version}")
           },

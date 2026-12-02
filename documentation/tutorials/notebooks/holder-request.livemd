@@ -1,0 +1,381 @@
+<!-- livebook:{"persist_outputs":true} -->
+
+# Holder request
+
+Use this notebook to sign an Ed25519 request and verify its binding. Check refusals
+for tampered bytes, a different holder and changed request context.
+
+Open this file in [Livebook](https://livebook.dev) and choose **Run all**. Check
+[Compatibility](../../topics/reference/compatibility.md) and allow access to Hex.
+
+```elixir
+Mix.install([{:bounded_authority_report_adapter, "== 2.0.0"}])
+
+"2.0.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
+:installed
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:installed
+```
+
+## Local key custody
+
+This is an actual OTP process holding freshly generated demonstration keys. Handles carry public metadata and opaque process/key references; private bytes never enter an adapter call. It demonstrates callbacks and conversion, not a remote HSM’s security or availability. Every key is discarded when the process stops.
+
+```elixir
+defmodule Demo.Custody do
+  use GenServer
+
+  alias BoundedAuthorityReportAdapter.Custody
+
+  def start_link, do: GenServer.start_link(__MODULE__, %{})
+  def new(pid, suite, key_id, purposes), do: GenServer.call(pid, {:new, suite, key_id, purposes})
+
+  def snapshot(%{custody: pid, reference: reference}),
+    do: GenServer.call(pid, {:snapshot, reference}, 5_000)
+
+  def sign({pid, reference}, purpose, message),
+    do: GenServer.call(pid, {:sign, reference, purpose, message}, 5_000)
+
+  @impl true
+  def init(keys), do: {:ok, keys}
+
+  @impl true
+  def handle_call({:new, suite, key_id, purposes}, _from, keys) do
+    {public, private} =
+      case suite do
+        :ed25519 -> :crypto.generate_key(:eddsa, :ed25519)
+        :p256 -> :crypto.generate_key(:ecdh, :prime256v1)
+      end
+
+    reference = make_ref()
+    key = %{custody: self(), reference: reference, key_id: key_id, public: public}
+    {:reply, key, Map.put(keys, reference, {suite, key_id, public, purposes, private})}
+  end
+
+  def handle_call({:snapshot, reference}, _from, keys) do
+    result =
+      case Map.fetch(keys, reference) do
+        {:ok, {_suite, key_id, public, purposes, _private}} ->
+          {:ok, {key_id, public, purposes, {self(), reference}}}
+
+        :error ->
+          {:error, :unknown_version}
+      end
+
+    {:reply, result, keys}
+  end
+
+  def handle_call({:sign, reference, purpose, message}, _from, keys) do
+    result =
+      with {:ok, {suite, _key_id, _public, allowed, private}} <- Map.fetch(keys, reference),
+           true <- purpose in allowed,
+           {:ok, ^purpose} <- Custody.purpose(message) do
+        {:ok, sign_bytes(suite, message, private)}
+      else
+        _ -> {:error, :purpose_mismatch}
+      end
+
+    {:reply, result, keys}
+  end
+
+  defp sign_bytes(:ed25519, message, private),
+    do: :crypto.sign(:eddsa, :none, message, [private, :ed25519])
+
+  defp sign_bytes(:p256, message, private),
+    do: :crypto.sign(:ecdsa, :sha256, message, [private, :prime256v1])
+end
+
+defmodule Demo.Ed25519Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference), do: Demo.Custody.sign(reference, purpose, message)
+end
+
+defmodule Demo.P256Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @n 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference) do
+    with {:ok, der} <- Demo.Custody.sign(reference, purpose, message),
+         {:ok, <<r::unsigned-big-256, s::unsigned-big-256>>} <-
+           BoundedAuthorityProtocol.Es256.der_to_raw(der) do
+      # Exercise the adapter's normalization with a valid high-S signature.
+      high_s = if s > div(@n, 2), do: s, else: @n - s
+      {:ok, <<r::unsigned-big-256, high_s::unsigned-big-256>>}
+    end
+  end
+end
+
+{:ok, custody} = Demo.Custody.start_link()
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+```elixir
+alias BoundedAuthorityProtocol.V1
+alias BoundedAuthorityProtocol.V3
+alias BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1, as: LocalLoopback
+alias BoundedAuthorityProtocol.ContentAssertion.V1, as: ContentAssertion
+alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestation
+alias BoundedAuthorityReportAdapter, as: Adapter
+
+[V1, V3, LocalLoopback, ContentAssertion, RoleAttestation, Adapter]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  BoundedAuthorityProtocol.V1,
+  BoundedAuthorityProtocol.V3,
+  BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1,
+  BoundedAuthorityProtocol.ContentAssertion.V1,
+  BoundedAuthorityProtocol.RoleAttestation.V1,
+  BoundedAuthorityReportAdapter
+]
+```
+
+```elixir
+now = System.system_time(:second)
+
+ed25519_key = fn key_id, purposes ->
+  Demo.Custody.new(custody, :ed25519, key_id, purposes)
+end
+
+p256_key = fn key_id, purposes ->
+  Demo.Custody.new(custody, :p256, key_id, purposes)
+end
+
+# Ed25519 keys (contract-major 1 and the content-assertion profile).
+issuer = ed25519_key.("issuer-key-1", [:grant, :diagnostic_probe])
+holder = ed25519_key.("holder-key-1", [:holder_proof, :loopback_proof, :diagnostic_probe])
+chain_key = ed25519_key.("chain-key-1", [:chain_anchor, :key_transition])
+next_chain_key = ed25519_key.("chain-key-2", [:chain_anchor, :key_transition])
+publisher = ed25519_key.("publisher-key-1", [:content_assertion])
+
+# P-256 keys (contract-major 3, ES256).
+ec_issuer = p256_key.("issuer-ec-key-1", [:grant, :diagnostic_probe])
+ec_holder = p256_key.("holder-ec-key-1", [:holder_proof, :loopback_proof, :diagnostic_probe])
+ec_chain_key = p256_key.("chain-ec-key-1", [:chain_anchor, :key_transition])
+ec_next_chain_key = p256_key.("chain-ec-key-2", [:chain_anchor, :key_transition])
+
+# What a verifier is told about a key: its id, its public half, and when it is valid.
+validity = fn key ->
+  %V1.HistoricalPublicKey{
+    key_id: key.key_id,
+    public_key: key.public,
+    valid_from: now - 3_600,
+    valid_before: now + 3_600
+  }
+end
+
+# Selected fields of a result, in a fixed order (a map would print in no fixed order).
+facts_of = fn struct, keys -> Enum.map(keys, &{&1, Map.fetch!(struct, &1)}) end
+
+# Flip one bit in the first byte of a compact's signature segment.
+flip_one_byte = fn compact ->
+  [header, payload, signature] = String.split(compact, ".")
+  <<first, rest::binary>> = Base.url_decode64!(signature, padding: false)
+  flipped = Base.url_encode64(<<Bitwise.bxor(first, 1), rest::binary>>, padding: false)
+  Enum.join([header, payload, flipped], ".")
+end
+
+32 = byte_size(holder.public)
+65 = byte_size(ec_holder.public)
+
+[
+  ed25519_public_key_bytes: byte_size(holder.public),
+  p256_public_key_bytes: byte_size(ec_holder.public)
+]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[ed25519_public_key_bytes: 32, p256_public_key_bytes: 65]
+```
+
+## Holder request
+
+```elixir
+issuer_handle = {Demo.Ed25519Handle, issuer}
+holder_handle = {Demo.Ed25519Handle, holder}
+{:ok, holder_thumbprint} = Adapter.public_key_thumbprint(holder.public)
+
+grant_input = %{
+  issuer: "https://issuer.example",
+  grant_id: "urn:example:grant:greenhouse-1",
+  audiences: ["https://telemetry.example"],
+  issued_at: now - 60,
+  not_before: now - 60,
+  expires_at: now + 3_600,
+  holder_thumbprint: holder_thumbprint,
+  operations: [
+    %V1.Operation{name: "submit_reading", selectors: [:all]},
+    %V1.Operation{name: "run_local_tool", selectors: [:all]}
+  ]
+}
+
+{:ok, %{grant: grant}} = Adapter.sign_grant(grant_input, issuer_handle)
+
+trusted_issuer = %V1.TrustedIssuer{key_id: issuer.key_id, public_key: issuer.public}
+
+expected_grant = %V1.ExpectedGrant{
+  issuer: "https://issuer.example",
+  audience: "https://telemetry.example",
+  evaluation_time: now,
+  clock_skew: 60,
+  bounds: V1.Bounds.maximum()
+}
+
+{:ok, grant_facts} = V1.verify_grant(grant, trusted_issuer, expected_grant)
+facts_of.(grant_facts, [:version, :grant_id, :matched_audience, :authorization])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  version: 1,
+  grant_id: "urn:example:grant:greenhouse-1",
+  matched_audience: "https://telemetry.example",
+  authorization: :not_evaluated
+]
+```
+
+```elixir
+reading = {:object, [{"sensor", {:string, "greenhouse-4"}}, {"celsius", {:integer, 21}}]}
+
+report = %{
+  grant_compact: grant,
+  operation: "submit_reading",
+  method: "POST",
+  target_uri: "https://telemetry.example/readings",
+  invocation_id: "6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7",
+  # The request body in the protocol's tagged JSON form. A real consumer gets this with
+  # V1.Json.decode(raw_body_bytes), on both sides, from the same bytes.
+  cast_arguments: reading,
+  nonce: "nonce-reading-1"
+}
+
+{:ok, %{grant: ^grant, proof: proof}} =
+  Adapter.sign_report(report, holder_handle, %{issued_at: now - 5})
+
+# Decoding is not verifying; this only shows what the proof binds.
+{:ok, %{holder_thumbprint: ^holder_thumbprint} = decoded_proof} = V1.decode_proof(proof, %{})
+
+facts_of.(decoded_proof, [:operation, :method, :target_uri, :nonce, :verification]) ++
+  [holder_matches_grant: decoded_proof.holder_thumbprint == holder_thumbprint]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  operation: "submit_reading",
+  method: "POST",
+  target_uri: "https://telemetry.example/readings",
+  nonce: "nonce-reading-1",
+  verification: :not_evaluated,
+  holder_matches_grant: true
+]
+```
+
+```elixir
+credentials = %V1.Credentials{grant: grant, proof: proof}
+
+expected = %V1.ExpectedRequest{
+  trusted_issuer: trusted_issuer,
+  issuer: "https://issuer.example",
+  audience: "https://telemetry.example",
+  method: "POST",
+  target_uri: "https://telemetry.example/readings",
+  invocation_id: "6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7",
+  operation: "submit_reading",
+  cast_arguments: reading,
+  evaluation_time: now,
+  clock_skew: 60,
+  proof_max_age: 300,
+  nonce: {:required, "nonce-reading-1"},
+  bounds: V1.Bounds.maximum()
+}
+
+{:ok, envelope_facts} = V1.check_envelope(credentials, expected)
+facts_of.(envelope_facts, [:version, :operation, :matched_audience, :authorization])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  version: 1,
+  operation: "submit_reading",
+  matched_audience: "https://telemetry.example",
+  authorization: :not_evaluated
+]
+```
+
+```elixir
+stranger_handle =
+  {Demo.Ed25519Handle,
+   ed25519_key.("stranger-key-1", [:holder_proof, :loopback_proof, :diagnostic_probe])}
+
+{:error, :holder_key_mismatch} =
+  Adapter.sign_report(report, stranger_handle, %{issued_at: now - 5})
+
+hotter = {:object, [{"sensor", {:string, "greenhouse-4"}}, {"celsius", {:integer, 35}}]}
+
+# Tampered proof.
+{:error, :invalid} = V1.check_envelope(%{credentials | proof: flip_one_byte.(proof)}, expected)
+
+# Wrong audience.
+{:error, :invalid} =
+  V1.check_envelope(credentials, %{expected | audience: "https://other.example"})
+
+# Different body.
+{:error, :invalid} = V1.check_envelope(credentials, %{expected | cast_arguments: hotter})
+
+# Different nonce.
+{:error, :invalid} =
+  V1.check_envelope(credentials, %{expected | nonce: {:required, "nonce-reading-2"}})
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:error, :invalid}
+```
+
+## Clean up
+
+```elixir
+:ok = GenServer.stop(custody)
+false = Process.alive?(custody)
+:clean
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:clean
+```
+
+Continue with [Getting started](../getting-started.md), [Framework and runtime integration](../../how-to/framework-integration.md), and [Operations](../../how-to/operations.md).

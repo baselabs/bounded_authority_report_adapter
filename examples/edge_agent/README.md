@@ -1,14 +1,11 @@
 # edge_agent: a runnable end-to-end reference
 
-A minimal but real Elixir app that proves the adapter works in a deployment: an
-**edge agent** signs an application report with `BoundedAuthorityReportAdapter.sign_report/3`
-and POSTs it over HTTP to a **receiver** that verifies the envelope via
-`BoundedAuthorityProtocol.V1.check_envelope/2`. No database, no Docker, no other
-project running: the whole capability loop runs in one app.
+Run this Elixir app to see an agent sign and send a request over HTTP and a receiver
+verify the envelope. The agent uses `BoundedAuthorityReportAdapter.sign_report/3` and the
+receiver uses `BoundedAuthorityProtocol.V1.check_envelope/2`. Both run in one application.
 
-The Livebook ([holder-request notebook](../../docs/notebooks/holder-request.livemd)) plays all three roles
-in-process; THIS app adds the piece the Livebook does not: **real HTTP
-transport** between an edge signer and a consumer.
+The [holder-request notebook](../../documentation/tutorials/notebooks/holder-request.livemd)
+demonstrates the same roles in one Livebook session.
 
 ## What's here
 
@@ -49,13 +46,14 @@ You should see:
 result: {:ok, 200, "accepted"}
 ```
 
-The local-loopback profile (development listeners) has its own pair of commands. Its flow
-starts when the agent GETs a single-use challenge from the listener, signs it
+The local-loopback profile uses a separate development listener. The agent fetches
+a single-use challenge, signs it
 with `sign_local_loopback_report/3`, and POSTs. The receiver derives its expected target
 from its own bound address and port, refuses to boot on a non-loopback interface, and
 consumes the challenge atomically after verification and holder identity binding.
+
 For production admission, follow the
-[integration guide](../../docs/guides/framework-integration.md#11-complete-host-admission-before-any-effect).
+[integration guide](../../documentation/how-to/framework-integration.md#11-complete-host-admission-before-any-effect).
 
 ```bash
 # 1. terminal one: the loopback receiver on 127.0.0.1:4002 (the configured loopback URL)
@@ -77,7 +75,7 @@ holder to the configured identity and claimed the nonce. Every step passed.
 ## What the receiver checks (cryptographic transport demonstration)
 
 The receiver (`EdgeAgent.Receiver`) runs ONE `with` that fails closed to a uniform
-`401 invalid`, following `docs/guides/framework-integration.md`:
+`401 invalid`, following `documentation/how-to/framework-integration.md`:
 
 1. **`V1.Json.decode(raw_body)`**: the request's RAW bytes → BAP's tagged
    `cast_arguments`. A BAP-strict decode failure (a Jason-valid-but-BAP-invalid
@@ -106,6 +104,7 @@ tampered proof, a stranger's proof, a wrong identity (the §8 binding catches an
 envelope `check_envelope` would otherwise accept), and a replayed nonce (the §9
 nonce check catches a second request with the same nonce). It also rejects repeated/empty
 credential headers and a mismatched method, path or query before claiming replay state.
+
 `test/local_loopback_test.exs` runs the
 loopback profile flow over real IPv4 and IPv6 listeners, and
 `test/protocol_lock_parity_test.exs` keeps this app's protocol lock equal to the library's.
@@ -118,11 +117,8 @@ the library's `mix.exs`, so the library's dependency-direction wall (which
 scans `lib`/`test/support`/`mix.exs`/`mix.lock`: **not `examples/`**) stays green.
 See [Contributing](../../CONTRIBUTING.md) for project layout and validation commands.
 
-- **Bandit ≥ 0.7.6:** `:ip`/`:port`/`:scheme` go at the TOP LEVEL of the Bandit
-  child spec, not nested under `:options:` (nested options were removed in
-  0.7.6). The old shape raises
-  `Unsupported key(s) in top level config: [:options]` at server start (it passes
-  `mix compile` and fails at runtime).
+- Pass `:ip`, `:port` and `:scheme` at the top level of the Bandit child spec.
+  A nested `:options` key raises at server startup.
 - **Test-file warnings surface only at `mix test` time**, not `mix compile`: this
   app has no `elixirc_paths` override, so the compile step covers `lib/` only.
   Watch the `mix test` output.
@@ -147,7 +143,7 @@ See [Contributing](../../CONTRIBUTING.md) for project layout and validation comm
   adapter; Req, Bandit and Plug provide the application's transport. That is the dependency-direction wall: the verifier consumes the public
   protocol package; the adapter is the holder-side signing glue the agent uses.
 
-See [`docs/guides/framework-integration.md`](../../docs/guides/framework-integration.md) for the
+See [`documentation/how-to/framework-integration.md`](../../documentation/how-to/framework-integration.md) for the
 full consumer contract a production host must implement.
 
 ## Host authorization and revocation
@@ -157,7 +153,8 @@ rejection. Its 200 response is transport acceptance only; it authorizes no busin
 Production hosts must authenticate and bind identity, apply operation/resource policy,
 consult current revocation, atomically reserve both nonce and invocation in durable shared
 storage, and coordinate admission with execution and recovery. Fail closed on uncertainty.
-The [framework guide](../../docs/guides/framework-integration.md) shows that handoff;
+
+The [framework guide](../../documentation/how-to/framework-integration.md) shows that handoff;
 `test/plug_recipe_test.exs` executes it against real keys, a local policy and ETS store.
 
 A single-use challenge rejects subsequent consumption. It cannot identify the legitimate

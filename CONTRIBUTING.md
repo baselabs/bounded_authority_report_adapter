@@ -1,74 +1,64 @@
 # Contributing
 
-Preserve the public signing contract: custody stays behind caller-owned callbacks, errors
-contain no caller values, and telemetry uses only closed object/result classes. Private key
-material must never enter a handle term. Test helpers do not ship in the package.
+Use this guide to prepare changes to the adapter, its examples and its documentation.
+Preserve the [signing boundary](documentation/topics/concepts/signing-boundary.md).
+Runtime changes keep private keys in caller custody and use closed, value-free errors
+and telemetry.
 
-## Environment and boundaries
+## Toolchains and dependencies
 
-Use Elixir 1.18 through 1.20 on Erlang/OTP 27 through 29. Exact toolchains are in
-`.tool-versions`; OTP 27 is required for `:json`. CI reads it only through the shared
-toolchain reader, `scripts/toolchain.sh`. Its primary outputs and `beam_lanes` supply
-every supported pair; setup checks the installed versions with `--installed`.
+See [Compatibility](documentation/topics/reference/compatibility.md) for the supported
+toolchains and dependency roles. CI reads the exact toolchains from `.tool-versions`
+through `scripts/toolchain.sh`. The matrix uses its `beam_lanes` output and setup checks
+the installed versions with `--installed`.
+
 The library and `examples/edge_agent` are separate Mix projects. Transport dependencies
-belong only to the example.
+belong to the example. The boundary checks are
+`test/bounded_authority_report_adapter/dependency_direction_test.exs` and
+`test/bounded_authority_report_adapter/protocol_private_api_test.exs`. Call documented
+protocol APIs. When changing the protocol requirement, check `scripts/check-bap-drift.sh`
+and update both locks, migration notes, examples and tests together.
 
-Required runtime dependencies are the public protocol and telemetry; Igniter is optional.
-`test/bounded_authority_report_adapter/dependency_direction_test.exs` enforces this boundary.
-Call only documented protocol APIs. The resolved source and typespecs are authoritative;
-`test/bounded_authority_report_adapter/protocol_private_api_test.exs` checks the call sites.
-Before changing the protocol requirement, run `bash scripts/check-bap-drift.sh` and update
-both locks, version notes, examples and tests together.
+## Qualification
 
-## Validation
+A maintainer pushes a candidate to a `kci/<sha>` branch. GitHub Actions runs every gate
+and the `qualified` job must pass before the maintainer advances `master` to that commit.
+Builds, tests and documentation generation run in that GitHub qualification.
+Contributors prepare signed commits by named path and run source or Git checks while editing.
 
-Before running the reproducibility check in `mix ci`, install the version in
-`.github/actions/hex-publish/hex-version` in [`baselabs/.github`](https://github.com/baselabs/.github)
-at the commit pinned by the `hex-qualification` job in `.github/workflows/ci.yml`. Run
-`mix local.hex VERSION --force` from a directory without `mix.exs`, substituting the
-version from that file. The check fetches the pin with `curl` at the commit specified in
-the checkout's CI workflow and checks the running Hex version against it.
+The `mix ci` alias describes the single-toolchain sequence. It checks formatting,
+compilation, lint, tests with coverage, Dialyzer, rendered docs links, advisories, the
+example app, notebooks, package contents and reproducibility. It exits non-zero if any
+step failed. Some failures allow later checks to run, so read the full output. Qualification
+adds the supported toolchain matrix and builds the exact package and docs archives.
 
-```sh
-mix deps.get --check-locked
-MIX_ENV=test mix ci
-elixir scripts/check_livebooks.exs --local
-python3 scripts/check_doc_links.py doc
-```
+The reproducibility check requires the Hex version in `.github/actions/hex-publish/hex-version`
+in [baselabs/.github](https://github.com/baselabs/.github), at the commit pinned by the
+`hex-qualification` job. The check fetches that pin and compares it with the installed
+Hex version. Qualification requires two cache-isolated builds to produce identical archives.
 
-`mix ci` checks formatting, compilation, lint, tests with coverage, Dialyzer, docs, links,
-advisories, package contents and reproducibility, notebooks and the example app. It runs
-checks in order and exits non-zero if any step failed. Some failures allow later checks to
-run; read all output. CI runs the supported toolchain matrix and the local notebook mode; `publish.yml` runs the
-notebooks unchanged against Hex after package and docs read-back.
+The documentation suite discovers and executes Elixir fences recursively. HTTP samples
+run in the example app, which supplies Plug. Notebooks generate their own keys, exercise
+success and refusal, and record semantic outputs. Qualification runs notebooks against the
+checkout. The publication workflow runs the same notebooks against the served Hex release.
 
-Every authored Elixir fence is discovered recursively with a CommonMark parser and executed.
-HTTP examples execute in the example app, which supplies Plug. No compile-only fragments
-or fictional custody services are accepted. Standalone notebooks must generate their own
-keys, assert success and refusal, persist semantic outputs and clean up. Their registry,
-exact release pins, API coverage, source links and rendered links are checked. New guards
-include a case demonstrating that the intended violation is rejected.
+Use real cryptography and existing integration tests. A changed public contract updates
+typespecs, executed examples, errors and migration notes in the same change. Qualify
+protocol interoperability against independent conformance cases and compare exact bytes
+where the protocol requires them.
 
-Public API changes update typespecs, executed examples, errors and migration notes in the
-same change. Tests use real cryptography and real services. Do not add private product names,
-internal coordination, secrets or environment files to public sources.
+## Maintainer tasks
 
-Contributions are licensed under Apache-2.0, as section 5 of the license describes, and
-every commit carries a Developer Certificate of Origin sign-off (`git commit -s`). See
-[IPR.md](IPR.md).
+See [Maintainer checks](documentation/how-to/maintainer-checks.md) to install the
+tracked hooks. Maintainers who operate the local confidential-identifier policy use that
+guide to activate it and check what it covers.
 
-## Releases
-
-Contributors commit changes for maintainer review. Only maintainers land qualified commits
-and run publication or site deployment. Hex publication takes the full qualified commit
-and uploads its archives using workload identity.
-See the [release runbook](https://github.com/baselabs/bounded_authority_report_adapter/blob/master/docs/release.md).
-Never publish or tag as part of a contribution.
+Maintainers land qualified commits and handle publication and site deployment. Follow the
+[release runbook](documentation/how-to/release.md) for the qualified commit.
 Report vulnerabilities through [SECURITY.md](SECURITY.md).
 
-## Maintainer checks
+## Contributions and license
 
-Install the tracked hooks with `bash scripts/install-hooks.sh`. Local confidential-identifier
-checks require an ignored owner policy; contributors without it get an inactive notice.
-See the [maintainer checks](https://github.com/baselabs/bounded_authority_report_adapter/blob/master/docs/maintainer-checks.md)
-for activation, coverage and the standalone guard tests. Public CI uses only synthetic identifiers.
+Contributions are licensed under Apache-2.0 as section 5 of the license describes.
+Each commit carries a Developer Certificate of Origin sign-off (`git commit -s`).
+See [IPR.md](IPR.md). Follow the [code of conduct](CODE_OF_CONDUCT.md).

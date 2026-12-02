@@ -2,12 +2,13 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
   @moduledoc false
 
   @owned_roots ["lib", "test", "scripts", "config", "examples"]
+  @integration_guide "documentation/how-to/framework-integration.md"
   @source_ref ~S(source_ref: "baselabs_bounded_authority_report_adapter-v#{@version}")
   @contract_identities MapSet.new([
                          {"mix.exs", :package_source_ref, @source_ref},
                          {"lib/bounded_authority_report_adapter.ex", :external_wire_module,
                           "BoundedAuthorityProtocol.V1"},
-                         {"docs/guides/framework-integration.md", :wire_scheme, "ba_protocol_v1"},
+                         {@integration_guide, :wire_scheme, "ba_protocol_v1"},
                          # ADR-0021 (2026-09-22): the contract-major-3 signing surface's
                          # enumerated identities: the adapter-owned V3 module, its test
                          # suite and handles wrapper.
@@ -159,11 +160,11 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
       end)
 
     schemes =
-      "docs/guides/framework-integration.md"
+      @integration_guide
       |> File.read!()
       |> then(&Regex.scan(~r/\bba_protocol_v\d+\b/, &1))
       |> Enum.map(fn [name] ->
-        %{path: "docs/guides/framework-integration.md", kind: :wire_scheme, name: name}
+        %{path: @integration_guide, kind: :wire_scheme, name: name}
       end)
 
     Enum.uniq(package ++ wire_modules ++ schemes)

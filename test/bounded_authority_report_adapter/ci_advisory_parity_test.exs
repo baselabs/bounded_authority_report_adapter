@@ -395,7 +395,7 @@ defmodule BoundedAuthorityReportAdapter.CiAdvisoryParityTest do
     workflow = File.read!(".github/workflows/ci.yml")
 
     refute workflow =~ "paths-ignore",
-           "ci.yml skips some paths, but the tests read the Markdown guides and docs/"
+           "ci.yml skips some paths, but the tests read documentation files"
   end
 
   test "local notebooks and rendered links qualify; published notebooks run after upload" do

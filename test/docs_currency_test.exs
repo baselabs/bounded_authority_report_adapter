@@ -2,12 +2,11 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
   @moduledoc """
   Doc-currency tripwires: the guides cannot drift from the code they describe.
 
-    * every error atom in docs/guides/errors.md exists in a lib @type error set and
-      vice versa;
+    * every error atom in the reference exists in a lib @type error set and vice versa;
     * every backticked `fun/arity` identifier in usage-rules.md resolves
       against the adapter's exported functions, its behavior callbacks, or a
       named module;
-    * the README's Documentation index matches the ex_doc extras list;
+    * the README's local links point to ExDoc extras;
     * the dep requirements shown in getting-started AND the README's install
       block are satisfied by the current package version (the README's pin
       drifted three releases before this tripwire covered it).
@@ -27,9 +26,9 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
     :action_approval_sign_error
   ]
 
-  test "every docs/guides/errors.md table atom exists in a lib error @type and vice versa" do
+  test "every documented error table atom exists in a lib error @type and vice versa" do
     lib_source = File.read!("lib/bounded_authority_report_adapter.ex")
-    doc = File.read!("docs/guides/errors.md")
+    doc = File.read!("documentation/topics/reference/errors.md")
 
     lib_atoms =
       for type <- @error_types,
@@ -59,11 +58,11 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
            "the producer tuple's fixed shape must be documented verbatim"
   end
 
-  test "every backticked fun/arity in usage-rules.md, docs/guides/recipes.md, and docs/guides/upgrading.md resolves" do
+  test "function references in the usage rules, recipes and current stability contract resolve" do
     doc =
       File.read!("usage-rules.md") <>
         "\n" <>
-        File.read!("docs/guides/recipes.md") <>
+        File.read!("documentation/how-to/recipes.md") <>
         "\n" <>
         current_stability_contract()
 
@@ -110,60 +109,22 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
     end
   end
 
-  test "the README Documentation index matches the ex_doc extras, both directions" do
+  test "the README's local links point to ExDoc extras" do
+    extras = documented_paths()
     readme = File.read!("README.md")
-    mix_exs = File.read!("mix.exs")
+    links = for [_, path] <- Regex.scan(~r/\]\(([\w\/.-]+)(?:#[^)]*)?\)/, readme), do: path
 
-    # Scoped to the docs extras block: the package files: list carries the
-    # same .md paths for a different purpose.
-    [_, extras_block] = String.split(mix_exs, "extras: [", parts: 2)
-    [extras_block, _] = String.split(extras_block, "]\n", parts: 2)
+    assert "documentation/tutorials/getting-started.md" in links
 
-    extras =
-      Regex.scan(~r/"([\w\/.-]+\.(?:md|livemd))"/, extras_block)
-      |> Enum.map(fn [_, path] -> path end)
-      |> MapSet.new()
-
-    # Scoped to the README's Documentation SECTION (index entries only), and
-    # bidirectional: an extras entry absent from the index reds, AND an index
-    # entry that is not an extra reds (a broken-on-hexdocs link).
-    [_, index_section] = String.split(readme, "## Documentation", parts: 2)
-    [index_section, _] = String.split(index_section, "\n## ", parts: 2)
-
-    index_links =
-      Regex.scan(~r/\]\(([\w\/.-]+\.(?:md|livemd))\)/, index_section)
-      |> Enum.map(fn [_, path] -> path end)
-      |> MapSet.new()
-
-    # Two directions, honestly scoped: every INDEX link must be an extra (an
-    # index-only link is broken on hexdocs), and every extra must be linked
-    # SOMEWHERE in the README (boilerplate extras like SECURITY.md legitimately
-    # live under their own sections, not the index).
-    readme_links =
-      Regex.scan(~r/\]\(([\w\/.-]+\.(?:md|livemd))\)/, readme)
-      |> Enum.map(fn [_, path] -> path end)
-      |> MapSet.new()
-
-    index_only = MapSet.difference(index_links, extras)
-
-    assert MapSet.to_list(index_only) == [],
-           "README Documentation index links that are not ex_doc extras " <>
-             "(broken on hexdocs): #{inspect(MapSet.to_list(index_only))}"
-
-    unlinked =
-      for extra <- MapSet.to_list(extras),
-          extra != "README.md",
-          extra not in readme_links,
-          do: extra
-
-    assert unlinked == [],
-           "ex_doc extras not linked anywhere in the README: #{inspect(unlinked)}"
+    for path <- links do
+      assert path in extras, "#{path} is linked from the README but missing from ExDoc"
+    end
   end
 
   test "the dep requirements in getting-started and the README accept the current version" do
     version = Mix.Project.config()[:version]
 
-    for path <- ["docs/guides/getting-started.md", "README.md"] do
+    for path <- ["documentation/tutorials/getting-started.md", "README.md"] do
       doc = File.read!(path)
 
       [_, requirement] = Regex.run(~r/\{:bounded_authority_report_adapter, "~> ([\d.]+)"\}/, doc)
@@ -173,13 +134,10 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
     end
   end
 
-  test "the current strategy names the released stability policy and direct dependency graph" do
-    strategy = File.read!("docs/strategy.md") |> String.replace(~r/\s+/, " ")
-    version = Mix.Project.config()[:version]
-    assert Version.compare(version, "1.0.0") in [:eq, :gt]
-    assert strategy =~ "has applied since 1.0.0"
-    assert strategy =~ "Breaking changes to its public API require a major release"
-    refute strategy =~ "does not mean their APIs are 1.0-stable"
+  test "compatibility names the stability policy and shipped dependency requirements" do
+    compatibility = File.read!("documentation/topics/reference/compatibility.md")
+    assert compatibility =~ "upgrading.md#stability-contract"
+    assert current_stability_contract() =~ "requires a major version"
 
     for dep <- Mix.Project.config()[:deps] do
       {name, requirement, options} =
@@ -192,13 +150,14 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
         end
 
       if Keyword.get(options, :runtime, true) do
-        label =
+        role =
           if Keyword.get(options, :optional, false),
-            do: "optional installer dependency",
-            else: "required runtime dependency"
+            do: "Optional dependency",
+            else: "Required at runtime"
 
-        assert strategy =~ "#{name} #{requirement} #{label}",
-               "strategy.md must describe #{name}'s actual dependency role"
+        row = ~r/^\| `#{name}` \| `#{Regex.escape(requirement)}` \| [^|]+ \| #{role}/m
+        assert compatibility =~ row,
+               "compatibility.md must describe #{name}'s actual requirement and role"
       end
     end
   end
@@ -207,8 +166,8 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
     "test/bounded_authority_report_adapter/protocol_private_api_test.exs",
     "test/bounded_authority_report_adapter/dependency_direction_test.exs",
     "scripts/check-bap-drift.sh",
-    "Elixir 1.18 through 1.20",
-    "Erlang/OTP 27 through 29",
+    "](documentation/topics/reference/compatibility.md)",
+    "`scripts/toolchain.sh`",
     "Developer Certificate of Origin sign-off (`git commit -s`)",
     "](IPR.md)."
   ]
@@ -248,7 +207,7 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
            "the CHANGELOG still says a non-map options value keeps the defaults"
 
     [_before, upgrading] =
-      String.split(File.read!("docs/guides/upgrading.md"), "## 0.11.0", parts: 2)
+      String.split(File.read!("documentation/how-to/upgrading.md"), "## 0.11.0", parts: 2)
 
     [upgrading, _older] = String.split(upgrading, "\n## ", parts: 2)
     upgrading = String.replace(upgrading, ~r/\s+/, " ")
@@ -287,15 +246,12 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
     # but others (the test suite among them) record a non-zero exit status and let the
     # later steps run, so the run does not stop at the first failure. Whatever failed,
     # the run exits non-zero.
-    for path <- ["README.md", "CONTRIBUTING.md"] do
-      doc = path |> File.read!() |> String.replace(~r/\s+/, " ")
+    guide = File.read!("CONTRIBUTING.md") |> String.replace(~r/\s+/, " ")
 
-      refute doc =~ ~r/(aborts|stops) at the first (red|failing) step/i,
-             "#{path} claims mix ci stops at the first failing step; it does not"
+    refute guide =~ ~r/(aborts|stops) at the first (red|failing) step/i,
+           "mix ci can continue after a failing step"
 
-      assert doc =~ "exits non-zero if any step failed",
-             "#{path} must say that mix ci exits non-zero if any step failed"
-    end
+    assert guide =~ "exits non-zero if any step failed"
   end
 
   test "the docs build documents the lib/ modules and none of test/support/" do
@@ -337,36 +293,33 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
   test "README fits registry rendering and every guide and notebook is an ExDoc extra" do
     readme = File.read!("README.md")
     assert byte_size(readme) < 65_536
+    assert length(String.split(String.trim_trailing(readme), "\n")) <= 150
+
     config = Mix.Project.config()[:docs]
+    assert {"README.md", title: "Home"} in config[:extras]
 
-    extras =
-      Enum.map(config[:extras], fn
-        {path, _options} -> path
-        path -> path
-      end)
-
-    for path <- Path.wildcard("docs/guides/*.md") ++ Path.wildcard("docs/notebooks/*.livemd") do
-      assert path in extras, "#{path} is missing from ExDoc"
-      assert readme =~ "](#{path})", "#{path} is missing from README"
-    end
+    guides = Path.wildcard("documentation/**/*.{md,livemd}")
+    assert guides != []
+    extras = documented_paths()
+    extras = Enum.filter(extras, &String.starts_with?(&1, "documentation/"))
+    assert Enum.sort(guides) == Enum.sort(extras)
 
     groups = Enum.map(Keyword.keys(config[:groups_for_extras]), &Atom.to_string/1)
-
-    assert groups == [
-             "Start here",
-             "Concepts",
-             "Integrate and operate",
-             "Notebooks",
-             "Reference",
-             "Project"
-           ]
+    assert groups == ["Tutorials", "Topics", "How-to", "Reference", "Project"]
   end
 
   ## helpers
 
+  defp documented_paths do
+    Enum.map(Mix.Project.config()[:docs][:extras], fn
+      {path, _options} -> path
+      path -> path
+    end)
+  end
+
   defp current_stability_contract do
-    [_, contract] =
-      String.split(File.read!("docs/guides/upgrading.md"), "## Stability contract", parts: 2)
+    guide = File.read!("documentation/how-to/upgrading.md")
+    [_, contract] = String.split(guide, "## Stability contract", parts: 2)
 
     contract
   end

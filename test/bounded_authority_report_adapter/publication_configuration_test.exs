@@ -286,12 +286,16 @@ defmodule BoundedAuthorityReportAdapter.PublicationConfigurationTest do
       refute source =~ "release-evidence-"
     end
 
-    for path <- ["SECURITY.md", "docs/release.md"] do
-      source = File.read!(path)
+    security = File.read!("SECURITY.md")
+    assert security =~ "gh release download"
+    assert security =~ "SHA256SUMS"
+    assert security =~ "release.cdx.json"
+
+    release = File.read!("documentation/how-to/release.md")
+    assert release =~ "../../SECURITY.md#verifying-a-release-supply-chain-provenance"
+
+    for source <- [security, release] do
       assert source =~ "GitHub release"
-      assert source =~ "gh release download"
-      assert source =~ "SHA256SUMS"
-      assert source =~ "release.cdx.json"
       refute source =~ "gh run download"
       refute source =~ "workflow artifact"
     end

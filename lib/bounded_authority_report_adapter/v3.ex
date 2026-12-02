@@ -36,11 +36,9 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
   ## A development P-256 key handle
 
-  The function examples below continue the README's quick start (they use its `now` and
-  `alias BoundedAuthorityProtocol.V1`) and this development handle, which derives each
-  P-256 key from its name in process. Never use it in production. Its `sign/3` shows the
-  conversion every P-256 handle needs: OTP returns DER, and the adapter wants raw
-  `r || s`.
+  The function examples use the `now` time and `BoundedAuthorityProtocol.V1` alias from the
+  [README signing example](readme.html#sign-one-request). This development handle derives
+  P-256 keys from their names. Its `sign/3` converts OTP's DER signature to raw `r || s`.
 
   ```elixir
   defmodule MyApp.DevP256Key do

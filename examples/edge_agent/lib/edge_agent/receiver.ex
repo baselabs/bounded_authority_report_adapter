@@ -5,7 +5,7 @@ defmodule EdgeAgent.Receiver do
 
   This module depends ONLY on the public `bounded_authority_protocol` package.
   NEVER on `BoundedAuthorityReportAdapter`. That is the dependency-direction wall
-  (`docs/guides/framework-integration.md` §1): the verifier consumes the published
+  (`documentation/how-to/framework-integration.md` §1): the verifier consumes the published
   protocol package; the adapter is the holder-side signing glue the edge agent
   uses, invisible to the receiver. A consumer who coupled to the adapter would
   have built the wall backwards.

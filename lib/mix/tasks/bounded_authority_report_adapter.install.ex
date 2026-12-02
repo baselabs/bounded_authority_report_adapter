@@ -64,8 +64,10 @@ if Code.ensure_loaded?(Igniter) do
 else
   defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Install do
     @moduledoc """
-    Install-task fallback for when the optional :igniter dependency is absent. Add
-    `{:igniter, "~> 0.8", only: [:dev, :test]}` to your dev dependencies and rerun.
+    Scaffolds a key-handle module when the optional Igniter dependency is installed.
+
+    Add Igniter to your development dependencies using the supported requirement in the
+    [compatibility guide](compatibility.html), then rerun.
     """
 
     use Mix.Task

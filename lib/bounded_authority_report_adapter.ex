@@ -27,9 +27,9 @@ defmodule BoundedAuthorityReportAdapter do
   modules use the same key-handle behavior. This module's signing entry points accept
   Ed25519 keys only, and `V3`'s accept P-256 keys only.
 
-  The examples in each function's documentation continue the README's quick start: they
-  use its development key handle, `MyApp.DevKey`, with handle terms `{role, name}`, its
-  `alias BoundedAuthorityProtocol.V1`, and its `now`. The test suite runs every one.
+  The function examples continue the [README signing example](readme.html#sign-one-request).
+  They use its `MyApp.DevKey` development handle with `{role, name}` references,
+  its `BoundedAuthorityProtocol.V1` alias and its `now` time.
 
   ## The key-handle behavior
 

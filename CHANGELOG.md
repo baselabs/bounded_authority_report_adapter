@@ -8,7 +8,7 @@
   protocol 2.0.0 from Hex.
 - Custody implements `key_snapshot/1` and `sign/3`. Every signing path uses one immutable
   key version and checks its allowed purpose against the exact wire bytes. See the
-  [custodian migration](docs/guides/upgrading.md#upgrading-to-version-2).
+  [custodian migration](documentation/how-to/upgrading.md#upgrading-to-version-2).
 - `bap-action-approval/1` is produced only by `sign_action_approval/3` on either suite.
 - The doctor's live check signs only with `:diagnostic_probe` and checks refusal under
   a real signing purpose. Failed checks produce fatal findings.
@@ -64,7 +64,7 @@ reorganized guides and Livebooks.
   isolated Hex upload process, resume held package and docs uploads without replacement,
   and deliver the archive, checksum and CycloneDX SBOM through GitHub releases.
 
-- Reorganize integrator guides and seven executable journey notebooks; qualify both checkout
+- Reorganize integrator guides and seven executable notebooks; qualify both checkout
   and exact published-package runs, recursive samples, source links and rendered links.
 - Correct issuer-role, key-custody, return-shape and first-arrival replay claims. Document the
   host authorization, live revocation and durable replay/execution handoff.
@@ -189,7 +189,7 @@ A minor release: options that were silently ignored now apply or are refused.
   release. The dependency wall asserts the range shape (floor, ceiling, locked version) and
   fails on a requirement that admits 0.7.x, on an exact pin, and on a range that crosses the
   ceiling.
-- The Livebook (`docs/notebooks/holder-request.livemd`) now covers every signing entry
+- The holder request notebook covers every signing entry
   point: `sign_report/3`, `sign_local_loopback_report/3`, `sign_grant/3` (with and without the
   role-attestation gate), `sign_anchor/3`, `sign_key_transition/3`, `sign_content_assertion/3`
   and the four ES256 entry points in `BoundedAuthorityReportAdapter.V3`, including low-S output
@@ -307,7 +307,7 @@ A minor release: options that were silently ignored now apply or are refused.
   The `Telemetry` functions have doctests.
 - Corrected: a malformed `invocation_id` is refused at signing time as
   `{:producer_error, :invalid}` (the getting-started guide said the verifier would reject
-  it); `docs/guides/errors.md` now lists the wrong-major `:invalid_report` case, the full set of
+  it); the errors reference now lists the wrong-major `:invalid_report` case, the full set of
   error types, and the `V3` differences, including `V3.sign_grant/3` refusing the
   `:role_attestation` option; the stability contract, telemetry and usage-rules pages
   cover `sign_content_assertion/3` and the `V3` entry points; usage rule 11 describes the
@@ -436,8 +436,7 @@ dependency-requirement changes.
 
 ## [0.8.1]: 2026-09-23
 
-Documentation-truth patch: the 0.8.0 package SHIPPED docs/guides/getting-started.md still
-showing the `~> 0.7.0` install pin (the version-literal sweep for 0.8.0 missed it.
+The 0.8.0 archive carries a getting-started guide with the old `~> 0.7.0` install pin (the version-literal sweep for 0.8.0 missed it.
 its grep died on a non-matching glob and reported nothing; the tag's supply-chain
 evidence lane caught the drift at `docs_currency_test`'s getting-started pin check,
 and the packaged copy was confirmed stale by unpacking the published tarball). A
@@ -460,8 +459,7 @@ every existing verdict are unchanged. V3's
   context (a
   `BoundedAuthorityProtocol.V1.HistoricalPublicKey` trust-root), the gate calls
   `BoundedAuthorityProtocol.RoleAttestation.V1.verify_attestation/2` with the expected
-  subject binding taken from the handle's atomic `signing_identity/1` snapshot rather
-  than caller input. It requires the attested role to be `"issuer"`. The gate fires before
+  subject binding taken from the handle's atomic `signing_identity/1` snapshot. It requires the attested role to be `"issuer"`. The gate fires before
   `sign/2` and before any producer call; any failure (malformed option, attestor signature,
   subject binding, self-attestation, window containment, now-window, non-issuer role) is the
   single closed `{:error, :invalid_role_attestation}`. Absent the option, the
@@ -505,7 +503,7 @@ every existing verdict are unchanged. V3's
   thumbprint over the wrong RFC 7638 preimage is a fatal. The install
   scaffold states both surfaces, both key shapes, and the raw-`r||s` sign
   contract.
-- The conformance harness executes all three certified corpora (v1 283 /
+- The conformance suite executes all three certified corpora (v1 283 /
   v2 268 / v3 292 = 843 cases) through the pinned package's certified
   loader and runner, with each corpus's index SHA-256 pinned independently
   instead of checking only one vector.
@@ -521,7 +519,7 @@ every existing verdict are unchanged. V3's
   with `{:error, :invalid_report}` at the producer, instead of emitting an
   envelope that fails downstream at `check_envelope/2`. The v1 signing
   path is byte-identical for valid v1 inputs (pinned by a byte-identity
-  suite captured before the change). See `docs/guides/upgrading.md`.
+  suite captured before the change). See the upgrading guide.
 
 
 ## [0.6.3]: 2026-09-17
@@ -566,7 +564,7 @@ every existing verdict are unchanged. V3's
   recursive `File.ls!` walk), and `File.rm_rf!` hit a delete race on still-open
   handles (cleanup now retries and warns: an ephemeral temp dir never reds a
   verdict). `DriftProbeTest` skips on Windows via a compile-time `@moduletag`.
-  its stub harness intercepts git/curl through POSIX shebang exec, which Git Bash
+  its stub intercepts git/curl through POSIX shebang exec, which Git Bash
   bypasses (the probe itself runs on Windows); the exclusion is named in the
   workflow's gate-job comment, never silent.
 
@@ -584,8 +582,8 @@ every existing verdict are unchanged. V3's
 ### Changed: repository toolchain hygiene (no library-code or runtime-dep change)
 
 - The repository now enforces its own toolchain: `config/config.exs` in both
-  mix projects refuses to build on an Erlang/OTP major outside the supported set {27–29}
-  at config load: before compilation and before dependency resolution. The set is
+  mix projects refuses to build on an Erlang/OTP major outside OTP 27 through 29 at
+  config load: before compilation and before dependency resolution. The set is
   probe-discovered, not hand-picked: OTP 25/26 have official images but are excluded
   because `bounded_authority_protocol` 0.4.0's codecs decode through `:json`, which
   enters stdlib in OTP 27 (probe-proven: the test battery fails compile on both, and
@@ -717,7 +715,7 @@ every existing verdict are unchanged. V3's
 
 This historical pre-1.0 feature release preceded the stable contract. At the time it required
 real consumer use and the surface settles;
-the stability contract in [upgrading.md](docs/guides/upgrading.md) stands as the
+the stability contract in [upgrading.md](documentation/how-to/upgrading.md) stands as the
 PROPOSED freeze that 1.0 will publish, not an operative one. Everything the
 contract enumerates is in this release and pinned by the doc-currency tripwire:
 the four signing functions, the closed error sets, the key-handle behavior, the
@@ -774,7 +772,7 @@ the Igniter installer, the doctor preflight, and the supply-chain workflow.
   surgical-pathspec discipline, red-first + mutation-proof expectations, the bump
   policy pointer), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) (Contributor Covenant v2.1,
   the canonical text with the reporting contact substituted),
-  [docs/guides/upgrading.md](docs/guides/upgrading.md) (per-version notes newest-first + the **1.0
+  [upgrading guide](documentation/how-to/upgrading.md) (per-version notes newest-first + the **1.0
   stability contract**: the public surface enumerated: the four signing functions and
   their return shapes, the four closed error sets, the key-handle behavior, the
   telemetry surface, the dependency posture: with reserved break-rights and the
@@ -783,7 +781,7 @@ the Igniter installer, the doctor preflight, and the supply-chain workflow.
   reporting, a report-content checklist, acknowledgment ≤7 days + weekly status as a
   best-effort cadence, not an SLA). All four shipped in the package and extras.
 
-- [Recipes](docs/guides/recipes.md) and a [security model](docs/guides/security.md), shipped in the
+- [Recipes](documentation/how-to/recipes.md) and a [security model](documentation/topics/concepts/security.md), shipped in the
   package and indexed: compile-paste-verified integration shapes for a network-HSM handle
   (with the timeout-to-safe_callback exit-catch posture), a KMS handle (why
   `key_identity/1` must be ONE atomic version snapshot), and a condensed Plug consumer;
@@ -797,7 +795,7 @@ the Igniter installer, the doctor preflight, and the supply-chain workflow.
   Livebook: the round-trip notebook now commits its expected cell outputs
   (`persist_outputs`; verdicts and counts pinned: volatile bytes like thumbprints
   and sizes deliberately excluded and annotated). The tripwire suite diffs
-  docs/guides/errors.md's atoms against the lib's error `@type`s both directions (generic
+  the errors reference's atoms against the lib's error `@type`s both directions (generic
   scans: a future atom the docs don't cover reds), resolves every backticked
   `fun/arity` in usage-rules.md against the adapter's exports and behavior callbacks
   (arity-exact), checks the README Documentation index against the ex_doc extras both
@@ -809,10 +807,10 @@ the Igniter installer, the doctor preflight, and the supply-chain workflow.
 - Core DX guides, shipped in the package and indexed from the README:
   [usage-rules.md](usage-rules.md) (12 flat rules, exact identifiers, reasons folded
   in: the rule that the issuer-role gate only rejects declarations leads),
-  [docs/guides/errors.md](docs/guides/errors.md)
+  [errors reference](documentation/topics/reference/errors.md)
   (all four closed-atom error sets as atom → meaning → what to check → recovery, authored
   to be mechanically checkable against the `@type`s), and
-  [docs/guides/getting-started.md](docs/guides/getting-started.md) (first sign in minutes with a
+  [getting-started guide](documentation/tutorials/getting-started.md) (first sign in minutes with a
   self-contained dev handle, then the path to a production handle).
 - Value-free sign telemetry: the four signing entry points now emit a closed two-event
   surface (`[:bounded_authority_report_adapter, :sign, :start|:stop]`) with monotonic
@@ -823,7 +821,7 @@ the Igniter installer, the doctor preflight, and the supply-chain workflow.
   `{:error, :telemetry_invalid}` instead of emitted: the mechanical value-free
   guarantee, tripwire-proven by planting a key id into the metadata and watching the
   stop event vanish), telemetry never alters a signer's return, and a raise inside the
-  signer still propagates. `docs/guides/telemetry.md` documents the event/class tables, the
+  signer still propagates. The telemetry reference documents the event/class tables, the
   alerting guidance, and the attach example; a docs-parity test diffs the tables
   against the emitter's closed sets. Adds `:telemetry` (~> 1.3, zero transitive deps)
   as the first runtime dependency besides the protocol package itself.
