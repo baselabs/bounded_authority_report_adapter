@@ -35,7 +35,7 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
       ],
       deps: deps(),
       package: package(),
-      docs: qualified_docs(docs(), System.get_env("HEX_DOCS_SOURCE_REF")),
+      docs: docs(),
       name: "Bounded Authority Report Adapter",
       description:
         "Signer for the Bounded Authority Protocol: signs holder proofs, grants, boundary " <>
@@ -134,16 +134,12 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
     String.starts_with?(source, Path.join(__DIR__, "lib") <> "/")
   end
 
-  # Release qualification builds HTML and Markdown with source links to the qualified commit.
-  defp qualified_docs(docs, nil), do: docs
-
-  defp qualified_docs(docs, source_ref),
-    do: Keyword.merge(docs, source_ref: source_ref, formatters: ["html", "markdown"])
-
   defp docs do
     [
       main: "readme",
       source_ref: "baselabs_bounded_authority_report_adapter-v#{@version}",
+      # The Markdown formatter emits llms.txt beside the HTML.
+      formatters: ["html", "markdown"],
       source_url: @source_url,
       assets: %{"examples/files" => "files"},
       # CI builds the docs under MIX_ENV=test, which also compiles test/support/; only the

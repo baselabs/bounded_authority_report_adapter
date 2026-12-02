@@ -404,8 +404,6 @@ jobs:
 
       - name: Qualify the Hex package and documentation
         uses: baselabs/.github/.github/actions/hex-publish@654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
-        env:
-          HEX_DOCS_SOURCE_REF: ${{ github.sha }}
         with:
           operation: qualify
           package: bounded_authority_report_adapter

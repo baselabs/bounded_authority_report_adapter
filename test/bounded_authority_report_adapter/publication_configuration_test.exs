@@ -104,7 +104,7 @@ defmodule BoundedAuthorityReportAdapter.PublicationConfigurationTest do
              "package-directory" => "."
            }
 
-    assert step["env"]["HEX_DOCS_SOURCE_REF"] == "${{ github.sha }}"
+    refute Map.has_key?(step, "env")
     assert List.last(qualification["steps"]) == step
     refute Map.has_key?(step, "if")
 
