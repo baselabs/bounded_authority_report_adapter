@@ -8,7 +8,8 @@ fi
 
 cd "$(git rev-parse --show-toplevel)"
 base=$(git merge-base HEAD "${1:-origin/master}")
-bash scripts/quality_gate.sh "$base"
+export QUALITY_BASE="$base"
+python3 scripts/covering_parity.py gate
 
 changed=$(mktemp)
 trap 'rm -f -- "$changed"' EXIT

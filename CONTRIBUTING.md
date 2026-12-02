@@ -27,10 +27,10 @@ Builds, tests and documentation generation run in that GitHub qualification.
 Contributors prepare signed commits by named path and run source or Git checks while editing.
 
 Use `mix ci [BASE_REF]` as the covering command in the GitHub qualification environment.
-It runs the same edit checks as the `gate` job, then selects proofs from changes since
-the merge base of `BASE_REF`, which defaults to `origin/master`. Stage new package files
-before running it so the package declaration check can see them. The [covering declaration]
-lists the shared gate and CI-only steps.
+It runs the edit checks through the [covering declaration], then selects proofs from changes
+since the merge base of `BASE_REF`, which defaults to `origin/master`. Use Python 3.11 or later
+with PyYAML for the parity check. Stage new package files so the package declaration check
+can see them.
 
 [covering declaration]:
   https://github.com/baselabs/bounded_authority_report_adapter/blob/master/.github/covering.toml

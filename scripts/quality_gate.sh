@@ -6,7 +6,7 @@ export MIX_ENV=test
 # These Mix commands run in sequence, so they can work around the build-lock self-wait.
 # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
 export MIX_OS_CONCURRENCY_LOCK=0
-base=$(git merge-base HEAD "${1:-origin/master}")
+base=$(git merge-base HEAD "${1:-${QUALITY_BASE:-origin/master}}")
 
 run() {
   printf '+'

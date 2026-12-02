@@ -20,7 +20,7 @@ before `master` moves to that commit.
 - Run builds, tests and documentation generation only in GitHub qualification. Use source
   reads, Git and static checks that compile nothing when preparing a change.
 - The covering command is `mix ci [BASE_REF]` in the GitHub qualification environment.
-  It runs `bash scripts/quality_gate.sh`, the same command as the `gate` job, then
+  It runs `python3 scripts/covering_parity.py gate` to execute the declared edit checks, then
   selects proofs for changes since the merge base of `BASE_REF` (default `origin/master`).
   It includes staged, unstaged and untracked paths. Stage new package files so the gate
   can compare the tracked package tree with the Hex declaration.
@@ -31,4 +31,4 @@ before `master` moves to that commit.
   agents do none of those as part of preparing a change.
 - Keep secrets out of source, tool output and commits. Use real services for verification.
 
-The [covering declaration](.github/covering.toml) lists the shared gate and CI-only steps.
+The [covering declaration](.github/covering.toml) lists the shared checks and CI-only gate steps.

@@ -58,7 +58,7 @@ defmodule BoundedAuthorityReportAdapter.CiConfigurationTest do
              %{"elixir" => "1.19.5-otp-28", "otp" => "28.5.0.3"}
            ]
 
-    [_, reader, matrix_step | _] = parsed["jobs"]["gate"]["steps"]
+    [_, _, _, reader, matrix_step | _] = parsed["jobs"]["gate"]["steps"]
     assert reader["id"] == "versions"
     assert reader["run"] == @toolchain_reader
 
@@ -216,10 +216,13 @@ defmodule BoundedAuthorityReportAdapter.CiConfigurationTest do
     workflow = YamlElixir.read_from_file!(".github/workflows/ci.yml")
     gate_steps = workflow["jobs"]["gate"]["steps"]
     gate = File.read!("scripts/quality_gate.sh")
+    covering = File.read!("scripts/quality.sh")
 
+    assert Enum.at(gate_steps, 2)["run"] == "python3 scripts/covering_parity.py check"
     assert Enum.any?(gate_steps, &(&1["run"] == "bash scripts/quality_gate.sh"))
     assert Mix.Project.config()[:aliases][:ci] == ["cmd bash scripts/quality.sh"]
-    assert File.read!("scripts/quality.sh") =~ ~s(bash scripts/quality_gate.sh "$base")
+    assert covering =~ ~s(export QUALITY_BASE="$base"\npython3 scripts/covering_parity.py gate)
+    assert gate =~ ~S("${1:-${QUALITY_BASE:-origin/master}}")
 
     [_, audit] = String.split(gate, "lint_and_audit() {", parts: 2)
     [audit, calls] = String.split(audit, "\n}\n", parts: 2)
