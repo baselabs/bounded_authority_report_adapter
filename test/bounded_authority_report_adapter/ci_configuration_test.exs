@@ -212,6 +212,23 @@ defmodule BoundedAuthorityReportAdapter.CiConfigurationTest do
     refute "actions/checkout@v4.4.0" =~ @pinned_action
   end
 
+  test "the gate and the covering command share one script that audits both locks" do
+    workflow = YamlElixir.read_from_file!(".github/workflows/ci.yml")
+    gate_steps = workflow["jobs"]["gate"]["steps"]
+    gate = File.read!("scripts/quality_gate.sh")
+
+    assert Enum.any?(gate_steps, &(&1["run"] == "bash scripts/quality_gate.sh"))
+    assert Mix.Project.config()[:aliases][:ci] == ["cmd bash scripts/quality.sh"]
+    assert File.read!("scripts/quality.sh") =~ ~s(bash scripts/quality_gate.sh "$base")
+
+    [_, audit] = String.split(gate, "lint_and_audit() {", parts: 2)
+    [audit, calls] = String.split(audit, "\n}\n", parts: 2)
+    assert audit =~ "deps.audit"
+    assert audit =~ "run mix hex.audit"
+    assert calls =~ ~r/^lint_and_audit$/m
+    assert calls =~ "(cd #{@edge_dir} && lint_and_audit)"
+  end
+
   test "pushes that change only Markdown or docs still run CI" do
     # The doc-sample, docs-currency, Livebook and vocabulary tests read the guides.
     workflow = File.read!(".github/workflows/ci.yml")
