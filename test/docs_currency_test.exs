@@ -156,6 +156,7 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
             else: "Required at runtime"
 
         row = ~r/^\| `#{name}` \| `#{Regex.escape(requirement)}` \| [^|]+ \| #{role}/m
+
         assert compatibility =~ row,
                "compatibility.md must describe #{name}'s actual requirement and role"
       end
