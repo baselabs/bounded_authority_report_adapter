@@ -1,0 +1,265 @@
+gate = ["bash scripts/quality_gate.sh"]
+setup = [
+  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+  "erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124",
+]
+
+[[ci_only]]
+job = "compatibility-build"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "compatibility-build"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "compatibility-build"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "compatibility-build"
+step = "Install dependencies"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "compatibility-build"
+step = "Compile with warnings as errors"
+reason = "builds once on each BEAM pair for the same-run proof jobs"
+
+[[ci_only]]
+job = "compatibility-build"
+step = "Bundle the prepared build"
+reason = "prepares each BEAM lane build for same-run artifact upload"
+
+[[ci_only]]
+job = "compatibility"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "compatibility"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "compatibility"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "compatibility"
+step = "Restore prepared dependencies and beams"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "compatibility"
+step = "Run ExUnit shard and export coverage"
+reason = "runs partitioned ExUnit against the same-run build for every BEAM pair"
+
+[[ci_only]]
+job = "coverage"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "coverage"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "coverage"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "coverage"
+step = "Restore prepared dependencies and beams"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "coverage"
+step = "Enforce the configured coverage floor"
+reason = "combines both same-run coverage shard exports for each BEAM pair"
+
+[[ci_only]]
+job = "dialyzer"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "dialyzer"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "dialyzer"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "dialyzer"
+step = "Restore prepared dependencies and beams"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "dialyzer"
+step = "Build PLT and analyze the test build"
+reason = "analyzes the same-run test build on every supported BEAM pair"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Restore prepared dependencies and beams"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Docs (warnings as errors)"
+reason = "builds the complete ExDoc site from each same-run BEAM build"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Check rendered documentation links and anchors"
+reason = "checks links and anchors in the full site rendered on each BEAM pair"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Package boundary (build, unpack and consumer smoke)"
+reason = "checks the package boundary and installed consumer on every supported BEAM pair"
+
+[[ci_only]]
+job = "library-artifacts"
+step = "Release reproducibility (two independent builds agree)"
+reason = "compares two cache-isolated package builds on every supported BEAM pair"
+
+[[ci_only]]
+job = "example"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "example"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "example"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "example"
+step = "Install deps"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "example"
+step = "Compile (warnings as errors)"
+reason = "compiles the example on every supported BEAM pair"
+
+[[ci_only]]
+job = "example"
+step = "Test (the end-to-end round-trip + the four rejection classes)"
+reason = "runs the full example suite on every supported BEAM pair"
+
+[[ci_only]]
+job = "livebooks-local"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "livebooks-local"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "livebooks-local"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "livebooks-local"
+step = "Execute every notebook against local dependencies"
+reason = "runs all Livebooks against the candidate for every qualification"
+
+[[ci_only]]
+job = "hex-qualification"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "hex-qualification"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "hex-qualification"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "package"
+step = "Read shared toolchains"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "package"
+step = "Check installed toolchains"
+reason = "checks the exact runtime installed by CI setup"
+
+[[ci_only]]
+job = "package"
+step = "Install the Hex client pinned by the release action"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "package"
+step = "Install dependencies"
+reason = "provisions the CI runner"
+
+[[ci_only]]
+job = "package"
+step = "Name the archive using the qualified version"
+reason = "reads the version from the same-run Hex qualification manifest"
+
+[[ci_only]]
+job = "package"
+step = "Check the archive used for attestation"
+reason = "checks the exact same-run Hex archive handed to attestation"
+
+[[ci_only]]
+job = "package"
+step = "Record archive checksum"
+reason = "compares the archive digest with the same-run Hex qualification manifest"
+
+[[ci_only]]
+job = "package"
+step = "Generate CycloneDX SBOM"
+reason = "produces the SBOM for same-run package attestation"
+
+[[ci_only]]
+job = "package"
+step = "Remove downloaded qualification archives"
+reason = "cleans up the archive downloaded from the same-run Hex qualification"
+
+[[ci_only]]
+job = "qualified"
+step = "Require every qualification job to succeed"
+reason = "requires the same-run result of every prerequisite job"

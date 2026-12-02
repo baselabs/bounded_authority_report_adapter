@@ -31,14 +31,4 @@ before `master` moves to that commit.
   agents do none of those as part of preparing a change.
 - Keep secrets out of source, tool output and commits. Use real services for verification.
 
-### CI-only qualification checks
-
-| Job or step | Reason |
-| --- | --- |
-| `gate` checkout, tool provisioning and matrix output | Actions supplies complete Git history, pinned tools and the three BEAM lanes. Both entry points run the same edit checks. |
-| `compatibility-build`, `compatibility` and `coverage` | Each supported BEAM lane compiles once for the shard handoff. Two native ExUnit shards export raw coverage and a separate job enforces the floor using both exports from that lane. Covering uses the pinned lane and runs the floor with the full suite when shared code can affect coverage. |
-| `dialyzer`, `library-artifacts`, `example` and `livebooks-local` outside their covering scopes | Qualification always runs all proofs and exercises the supported lanes. Covering runs the proofs affected by the edit. |
-| `hex-qualification` and the archive checks and SBOM in `package` | The pinned Hex action builds the release archives. The package job checks the exact archives from the same run and uploads the checked package and SBOM. |
-| `attest` | The reusable workflow signs the checked package and SBOM using GitHub workload identity after all quality proofs pass. |
-| `qualified` | Actions supplies every prerequisite job's result to the final verdict. |
-| Publication and Pages | Maintainers dispatch the release or site checks. Published Livebooks exercise the exact served Hex release. |
+The [covering declaration](.github/covering.toml) lists the shared gate and CI-only steps.

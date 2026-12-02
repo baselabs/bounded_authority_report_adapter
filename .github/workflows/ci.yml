@@ -24,6 +24,8 @@ jobs:
     # New job. Slowest green source-check steps sum to 74s (root 24s, 44208265114;
     # example 32s, 46874630553; hooks 18s, 46311742985) plus 226s for checks and setup added here.
     timeout-minutes: 5
+    env:
+      GATE_CLASS: edit-computable
     outputs:
       beam_matrix: ${{ steps.matrix.outputs.beam_matrix }}
     steps:
