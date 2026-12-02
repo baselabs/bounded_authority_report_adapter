@@ -9,7 +9,8 @@ through caller-owned key handles.
 
 A verifying service receives a grant and holder proof bound to a request. The pure
 protocol verifier checks signatures, signed scope and exact request binding against
-caller-supplied trusted keys and expected context. The service uses the facts it returns as input to admission.
+caller-supplied trusted keys and expected context. It returns facts, not permission.
+Verification is never authorization. The service uses those facts as input to admission.
 
 The verifying service's authorization policy decides whether those facts permit execution.
 That policy also requires authenticated identity binding, trusted-key selection, live
