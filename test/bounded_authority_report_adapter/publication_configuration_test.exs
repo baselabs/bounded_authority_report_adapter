@@ -315,7 +315,8 @@ defmodule BoundedAuthorityReportAdapter.PublicationConfigurationTest do
     assert MapSet.new(qualified["needs"]) == MapSet.new(Map.keys(ci["jobs"]) -- ["qualified"])
     assert "attest" in qualified["needs"]
     assert ci["jobs"]["attest"]["uses"] == "./.github/workflows/supply-chain.yml"
-    assert "package" in ci["jobs"]["attest"]["needs"]
+    expected_proofs = Map.keys(ci["jobs"]) -- ~w(attest qualified hex-qualification)
+    assert MapSet.new(ci["jobs"]["attest"]["needs"]) == MapSet.new(expected_proofs)
     supply = read(".github/workflows/supply-chain.yml")
     assert Map.keys(supply["on"]) == ["workflow_call"]
     assert Map.keys(supply["jobs"]) == ["attest"]

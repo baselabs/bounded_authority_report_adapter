@@ -18,19 +18,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  toolchain:
-    name: Read suite toolchains
+  gate:
+    name: Edit-computable checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 44208265114
+    # New job. Slowest green source-check steps sum to 74s (root 24s, 44208265114;
+    # example 32s, 46874630553; hooks 18s, 46311742985) plus 226s for checks and setup added here.
+    timeout-minutes: 5
     outputs:
       beam_matrix: ${{ steps.matrix.outputs.beam_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
       - name: Read shared toolchains
         id: versions
         run: scripts/toolchain.sh >> "$GITHUB_OUTPUT"
+
       - name: Build BEAM matrix
         id: matrix
         env:
@@ -45,79 +50,231 @@ jobs:
             '{include: ($lanes + [{elixir: $elixir, otp: $otp}])}')
           printf 'beam_matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
-  gate:
-    needs: toolchain
-    outputs:
-      protocol_identity: ${{ steps.protocol.outputs.identity }}
-    name: Gate battery (Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
-    # A public repository runs on GitHub-hosted runners only, on a pinned image.
+      - uses: ./.github/actions/setup-beam
+
+      - name: Install verified source-check tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          trap 'rm -f -- actionlint.tar.gz gitleaks.tar.gz' EXIT
+          curl -fsSLo actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSLo gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          sha256sum -c - <<'CHECKSUMS'
+          8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz
+          CHECKSUMS
+          mkdir -p "$RUNNER_TEMP/source-tools"
+          tar -xzf actionlint.tar.gz -C "$RUNNER_TEMP/source-tools" actionlint
+          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/source-tools" gitleaks
+          printf '%s\n' "$RUNNER_TEMP/source-tools" >> "$GITHUB_PATH"
+
+      - name: Run edit-computable checks
+        run: bash scripts/quality_gate.sh
+
+  compatibility-build:
+    name: Prepare test build (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
+    needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 12 # run 44208265114
-
-    # Local parity: `mix ci` reproduces these steps step-for-step on the
-    # PINNED lane only (asdf .tool-versions, the local floor). The matrix is
-    # CI-side breadth: one Linux lane per supported OTP major (the set enforced
-    # by config/config.exs: {27..29}; OTP 25/26 are excluded: images
-    # exist but the protocol package's codecs decode through :json, which
-    # enters stdlib in OTP 27); every cell runs the identical battery.
-    # Developer portability (macOS and Linux; Windows developers use WSL2) is
-    # a property of the developer setup, not a CI leg.
-    # LOCKSTEP: these lanes move together with the mix.exs elixir range, the
-    # config assert's set, and .tool-versions.
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.toolchain.outputs.beam_matrix) }}
-
+    timeout-minutes: 5 # New job; 79s compile (44624803349) + 221s for setup, upload and variance.
     env:
       MIX_ENV: test
-
+    strategy:
+      fail-fast: false
+      matrix:
+        beam: ${{ fromJSON(needs.gate.outputs.beam_matrix).include }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-
       - uses: ./.github/actions/setup-beam
         with:
-          elixir-version: ${{ matrix.elixir }}
-          otp-version: ${{ matrix.otp }}
-
+          elixir-version: ${{ matrix.beam.elixir }}
+          otp-version: ${{ matrix.beam.otp }}
       - name: Install the Hex client pinned by the release action
-        working-directory: ${{ runner.temp }}
-        run: |
-          version="$(curl -fsSL 'https://raw.githubusercontent.com/baselabs/.github/654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2/.github/actions/hex-publish/hex-version')"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test ! -e mix.exs
-          mix local.hex "$version" --force
+        run: bash scripts/install_ci_hex.sh
 
-      - name: Install deps
+      - name: Install dependencies
         run: mix deps.get --check-locked
 
-      - name: Verify the resolved protocol dependency
-        id: protocol
-        run: |
-          identity="$(mix run --no-compile --no-deps-check --no-start -r scripts/protocol_dependency.exs -e 'IO.puts(BoundedAuthorityReportAdapter.ProtocolDependency.identity!())')"
-          printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
-
-      - name: Check formatting
-        run: mix format --check-formatted
-
-      - name: Compile (warnings as errors)
+      - name: Compile with warnings as errors
         run: mix compile --warnings-as-errors
 
-      - name: Lint (credo)
-        run: mix credo --strict
+      - name: Bundle the prepared build
+        run: tar -czf "$RUNNER_TEMP/test-build.tar.gz" deps _build/test
 
-      - name: Test (includes the conformance round-trip)
-        run: mix test
+      - name: Upload the prepared build for this lane
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-build-${{ matrix.beam.otp }}
+          path: ${{ runner.temp }}/test-build.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
-      # The gate battery (parity with mix ci, which reproduces these steps
-      # step-for-step locally):
-      - name: Coverage floor
-        run: mix test --cover
+  compatibility:
+    name: Test shard ${{ matrix.partition }} (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
+    needs: [gate, compatibility-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4 # New job; 64s full coverage step (45119583338) + 176s for setup, handoff and variance.
+    outputs:
+      beam_matrix: ${{ needs.gate.outputs.beam_matrix }}
+    env:
+      MIX_ENV: test
+      BARA_TEST_PROGRESS: "1"
+      MIX_TEST_PARTITION: ${{ matrix.partition }}
+    strategy:
+      fail-fast: false
+      matrix:
+        beam: ${{ fromJSON(needs.gate.outputs.beam_matrix).include }}
+        partition: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-beam
+        with:
+          elixir-version: ${{ matrix.beam.elixir }}
+          otp-version: ${{ matrix.beam.otp }}
+      - name: Install the Hex client pinned by the release action
+        run: bash scripts/install_ci_hex.sh
 
-      - name: Dialyzer (PLT + analysis under :test so test/support is covered)
+      - name: Download the prepared test build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-build-${{ matrix.beam.otp }}
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+
+      - name: Restore prepared dependencies and beams
+        run: tar -xzf "$RUNNER_TEMP/test-build.tar.gz"
+
+      - name: Run ExUnit shard and export coverage
+        run: mix test --no-compile --cover --partitions 2
+
+      - name: Upload coverage for this shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.beam.otp }}-${{ matrix.partition }}
+          path: cover/${{ matrix.partition }}.coverdata
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage:
+    name: Coverage floor (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
+    needs: [compatibility-build, compatibility]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4 # New job; 64s full coverage step (45119583338) + 176s for setup, handoff and variance.
+    env:
+      MIX_ENV: test
+    strategy:
+      fail-fast: false
+      matrix:
+        beam: ${{ fromJSON(needs.compatibility.outputs.beam_matrix).include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-beam
+        with:
+          elixir-version: ${{ matrix.beam.elixir }}
+          otp-version: ${{ matrix.beam.otp }}
+      - name: Install the Hex client pinned by the release action
+        run: bash scripts/install_ci_hex.sh
+
+      - name: Download the prepared test build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-build-${{ matrix.beam.otp }}
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+
+      - name: Restore prepared dependencies and beams
+        run: tar -xzf "$RUNNER_TEMP/test-build.tar.gz"
+
+      - name: Download raw coverage from both shards in this lane
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-${{ matrix.beam.otp }}-*
+          path: cover
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Enforce the configured coverage floor
+        run: |
+          test -s cover/1.coverdata
+          test -s cover/2.coverdata
+          mix test.coverage
+
+  dialyzer:
+    name: Dialyzer (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
+    needs: [gate, compatibility-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6 # New job; 180s Dialyzer (46014371917) + 180s for setup, handoff and variance.
+    env:
+      MIX_ENV: test
+    strategy:
+      fail-fast: false
+      matrix:
+        beam: ${{ fromJSON(needs.gate.outputs.beam_matrix).include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-beam
+        with:
+          elixir-version: ${{ matrix.beam.elixir }}
+          otp-version: ${{ matrix.beam.otp }}
+      - name: Install the Hex client pinned by the release action
+        run: bash scripts/install_ci_hex.sh
+
+      - name: Download the prepared test build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-build-${{ matrix.beam.otp }}
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+
+      - name: Restore prepared dependencies and beams
+        run: tar -xzf "$RUNNER_TEMP/test-build.tar.gz"
+
+      - name: Build PLT and analyze the test build
         run: mix dialyzer
+
+  library-artifacts:
+    name: Docs and package proofs (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
+    needs: [gate, compatibility-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4 # New job; 42s docs, package and reproducibility (46014371917) + 198s for setup and variance.
+    env:
+      MIX_ENV: test
+    strategy:
+      fail-fast: false
+      matrix:
+        beam: ${{ fromJSON(needs.gate.outputs.beam_matrix).include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-beam
+        with:
+          elixir-version: ${{ matrix.beam.elixir }}
+          otp-version: ${{ matrix.beam.otp }}
+      - name: Install the Hex client pinned by the release action
+        run: bash scripts/install_ci_hex.sh
+
+      - name: Download the prepared test build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-build-${{ matrix.beam.otp }}
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+
+      - name: Restore prepared dependencies and beams
+        run: tar -xzf "$RUNNER_TEMP/test-build.tar.gz"
 
       - name: Docs (warnings as errors)
         run: mix docs --warnings-as-errors
@@ -125,38 +282,29 @@ jobs:
       - name: Check rendered documentation links and anchors
         run: python3 scripts/check_doc_links.py doc
 
-      - name: Audit dependencies (retirements)
-        run: mix hex.audit
-
-      - name: Audit dependencies (security advisories)
-        run: mix deps.audit
-
-      - name: Package boundary (build + unpack + consumer smoke)
+      - name: Package boundary (build, unpack and consumer smoke)
         run: mix run --no-start scripts/check_package.exs
 
       - name: Release reproducibility (two independent builds agree)
         run: mix run --no-start scripts/check_reproducible.exs
 
   example:
-    needs: toolchain
-    outputs:
-      protocol_identity: ${{ steps.protocol.outputs.identity }}
-    name: examples/edge_agent (Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }})
+    needs: gate
+    name: examples/edge_agent (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 44208265114
+    timeout-minutes: 3 # Slowest green 49s + 131s margin, run 45122871165 (before moving source checks).
 
-    # Same matrix as the gate job (one Linux lane per supported OTP major):
-    # the example app is part of the supported surface (its
-    # Bandit/Req pins must hold on every lane).
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.toolchain.outputs.beam_matrix) }}
+      matrix:
+        beam: ${{ fromJSON(needs.gate.outputs.beam_matrix).include }}
 
     env:
       # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
       # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
       MIX_OS_CONCURRENCY_LOCK: "0"
       MIX_ENV: test
+      BARA_TEST_PROGRESS: "1"
 
     defaults:
       run:
@@ -168,11 +316,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: ./.github/actions/setup-beam
         with:
-          elixir-version: ${{ matrix.elixir }}
-          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.beam.elixir }}
+          otp-version: ${{ matrix.beam.otp }}
 
       - name: Install the Hex client pinned by the release action
         working-directory: ${{ runner.temp }}
@@ -185,33 +334,16 @@ jobs:
       - name: Install deps
         run: mix deps.get --check-locked
 
-      - name: Audit dependencies
-        run: mix hex.audit
-
-      - name: Audit dependency advisories
-        run: mix deps.audit
-
-      - name: Verify the resolved protocol dependency
-        id: protocol
-        run: |
-          identity="$(mix run --no-compile --no-deps-check --no-start -r ../../scripts/protocol_dependency.exs -e 'IO.puts(BoundedAuthorityReportAdapter.ProtocolDependency.identity!())')"
-          printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
-
-      - name: Check formatting
-        run: mix format --check-formatted
-
       - name: Compile (warnings as errors)
         run: mix compile --warnings-as-errors
-
-      - name: Lint (credo)
-        run: mix credo --strict
 
       - name: Test (the end-to-end round-trip + the four rejection classes)
         run: mix test
 
   livebooks-local:
+    needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 44373025522
+    timeout-minutes: 4 # Slowest green 61s + 179s margin, run 46671931989.
     env:
       # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
       # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
@@ -236,21 +368,13 @@ jobs:
     name: Qualify Hex archives
     needs: [gate, example, livebooks-local]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15 # No green run yet for this job.
+    timeout-minutes: 5 # Slowest green 92s + 208s margin, run 46680253691.
     env:
       # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
       # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
       MIX_OS_CONCURRENCY_LOCK: "0"
 
     steps:
-      # Both Mix projects must resolve the same Hex release; a mismatch fails qualification.
-      - name: Require both projects to resolve the same Hex protocol release
-        env:
-          LIBRARY_PROTOCOL: ${{ needs.gate.outputs.protocol_identity }}
-          EXAMPLE_PROTOCOL: ${{ needs.example.outputs.protocol_identity }}
-        run: |
-          [[ "$LIBRARY_PROTOCOL" == hex:* && "$LIBRARY_PROTOCOL" == "$EXAMPLE_PROTOCOL" ]]
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -282,7 +406,7 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 15 # No green run yet for the archive handoff.
+    timeout-minutes: 6 # Slowest green 187s + 173s margin, run 46311742985 (before moving hook checks).
     outputs:
       version: ${{ steps.archive.outputs.version }}
     # This job runs project code with read-only permissions and no signing identity.
@@ -309,12 +433,6 @@ jobs:
 
       - name: Install dependencies
         run: mix deps.get --check-locked
-
-      - name: Test local identifier hooks
-        run: |
-          command -v python3 >/dev/null
-          command -v git >/dev/null
-          mix privacy.hooks
 
       # Use the Actions API to read the completed qualification job's artifact in this run.
       - name: Download the exact archive for package checks and attestation
@@ -367,7 +485,7 @@ jobs:
 
   attest:
     name: Supply chain
-    needs: [gate, example, livebooks-local, package]
+    needs: [gate, compatibility-build, compatibility, coverage, dialyzer, library-artifacts, example, livebooks-local, package]
     permissions:
       contents: read
       id-token: write
@@ -379,9 +497,9 @@ jobs:
 
   qualified:
     if: always()
-    needs: [toolchain, gate, example, livebooks-local, hex-qualification, package, attest]
+    needs: [gate, compatibility-build, compatibility, coverage, dialyzer, library-artifacts, example, livebooks-local, hex-qualification, package, attest]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 44208265114
+    timeout-minutes: 2 # Slowest green 6s + 114s margin, run 46680253691.
     steps:
       - name: Require every qualification job to succeed
         env:

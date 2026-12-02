@@ -93,6 +93,7 @@ defmodule BoundedAuthorityReportAdapter.NotebookRunner do
 
   defp run_notebook!(path, mode, temporary) do
     name = Path.basename(path, ".livemd")
+    IO.puts("Running #{name} #{mode}")
     work = Path.join(temporary, name)
     cache = Path.join(temporary, "#{name}-install")
     File.mkdir!(work)

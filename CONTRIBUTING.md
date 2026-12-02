@@ -26,11 +26,15 @@ and the `qualified` job must pass before the maintainer advances `master` to tha
 Builds, tests and documentation generation run in that GitHub qualification.
 Contributors prepare signed commits by named path and run source or Git checks while editing.
 
-The `mix ci` alias describes the single-toolchain sequence. It checks formatting,
-compilation, lint, tests with coverage, Dialyzer, rendered docs links, advisories, the
-example app, notebooks, package contents and reproducibility. It exits non-zero if any
-step failed. Some failures allow later checks to run, so read the full output. Qualification
-adds the supported toolchain matrix and builds the exact package and docs archives.
+Use `mix ci [BASE_REF]` as the covering command in the GitHub qualification environment.
+It runs the same edit checks as the `gate` job, then selects proofs from changes since
+the merge base of `BASE_REF`, which defaults to `origin/master`. Stage new package files
+before running it so the package declaration check can see them.
+
+Qualification applies the full proof set on the supported BEAM lanes. It prepares one
+test build per lane, runs two ExUnit partitions and checks each lane's coverage floor
+from both exports. The final verdict also requires the checked release archives and
+their attestation.
 
 The reproducibility check requires the Hex version in `.github/actions/hex-publish/hex-version`
 in [baselabs/.github](https://github.com/baselabs/.github), at the commit pinned by the

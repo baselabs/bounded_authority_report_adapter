@@ -242,17 +242,11 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
     assert File.read!("README.md") =~ "](IPR.md) for contributions and use of the name."
   end
 
-  test "the docs describe how mix ci reports failure as it behaves" do
-    # `mix ci` runs its steps in order in one VM. Some failing steps end the run at once,
-    # but others (the test suite among them) record a non-zero exit status and let the
-    # later steps run, so the run does not stop at the first failure. Whatever failed,
-    # the run exits non-zero.
-    guide = File.read!("CONTRIBUTING.md") |> String.replace(~r/\s+/, " ")
+  test "the contributor guide names the covering command and its base" do
+    guide = File.read!("CONTRIBUTING.md")
 
-    refute guide =~ ~r/(aborts|stops) at the first (red|failing) step/i,
-           "mix ci can continue after a failing step"
-
-    assert guide =~ "exits non-zero if any step failed"
+    assert guide =~ "mix ci [BASE_REF]"
+    assert guide =~ "origin/master"
   end
 
   test "the docs build documents the lib/ modules and none of test/support/" do

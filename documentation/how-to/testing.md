@@ -16,14 +16,15 @@ commit when the real store returns uncertainty, and reconcile effects before ret
 A fresh proof for an existing invocation must not execute again.
 
 This repository recursively executes authored Elixir samples, runs real HTTP example
-tests and the notebooks, and checks source and rendered links. Run:
+tests and the notebooks, and checks source and rendered links. In the GitHub
+qualification environment, run the [covering command](../../CONTRIBUTING.md#qualification).
 
 ```sh
-MIX_ENV=test mix ci
+mix ci
 ```
 
-`mix ci` includes `elixir scripts/check_livebooks.exs --local`, which substitutes this
-checkout only in the dependency AST. `elixir scripts/check_livebooks.exs --published`
+For notebook or shared-source changes it runs `elixir scripts/check_livebooks.exs --local`.
+Local mode substitutes this checkout in the dependency AST. `elixir scripts/check_livebooks.exs --published`
 leaves the notebooks unchanged and asserts the exact Hex version and source origin; the
 publication workflow runs it right after each upload, because a commit that sets a new
 version names a release Hex does not serve until it is published. Both modes compare

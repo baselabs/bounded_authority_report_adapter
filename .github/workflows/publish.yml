@@ -27,7 +27,7 @@ jobs:
   verify-provenance:
     if: contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # No green run yet.
+    timeout-minutes: 5 # Slowest green 16s + 284s margin, run 46187867969.
     permissions:
       contents: read
       actions: read
@@ -118,7 +118,7 @@ jobs:
     needs: verify-provenance
     environment: publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 10 # No green run yet.
+    timeout-minutes: 10 # Slowest green 21s + 579s margin, run 46193968220.
     permissions:
       contents: read
       actions: read
@@ -187,7 +187,7 @@ jobs:
     if: contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
     needs: [verify-provenance, upload]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10 # No green run yet.
+    timeout-minutes: 10 # Slowest green 30s + 570s margin, run 46733924396.
     permissions:
       contents: read
       actions: read
@@ -280,7 +280,7 @@ jobs:
     needs: read-back
     if: contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # 5-minute floor; green 1.0 min, run 44619032017.
+    timeout-minutes: 5 # Slowest green 58s + 242s margin, run 44619032017.
     env:
       # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
       # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.

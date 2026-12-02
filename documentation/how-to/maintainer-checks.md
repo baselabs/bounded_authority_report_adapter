@@ -44,6 +44,6 @@ symlinks and the first nonzero result stop the commit. A missing or empty direct
 this repository supplies no extensions.
 
 Run `python3 scripts/test_private_identifier_guard.py` for the standalone real-Git tests.
-CI runs `mix privacy.hooks` once in its package job; `mix ci` includes the same alias.
+The [source gate](../../CONTRIBUTING.md#qualification) runs `mix privacy.hooks`.
 Public CI cannot attest to confidential-term coverage. The inventory owner must confirm it;
 other hosts, web edits, provider merges and bypassed hooks remain outside local enforcement.

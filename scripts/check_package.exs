@@ -4,9 +4,7 @@
 # 1. `mix hex.build` the exact archive a consumer downloads.
 # 2. Unpack it (two tar layers, via :erl_tar: Hex.Tar is not loadable in a
 #    project's `mix run` context on this hex version).
-# 3. Exact-set census of the payload against the expected file list: catches
-#    BOTH a stale `files:` allowlist (missing) and an accidental inclusion
-#    (unexpected). The docs tickets grow the allowlist; this gate keeps it honest.
+# 3. Compare the exact payload file set with the Hex declaration checked by the source gate.
 # 4. Pin the outer metadata (name/version/requirements read from the LIVE
 #    project config, so the gate never drifts on a bump).
 # 5. Compile the unpacked package in :prod.
@@ -22,36 +20,6 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
   @moduledoc false
 
   alias BoundedAuthorityProtocol.V1
-
-  # The exact payload census (what contents.tar.gz must carry: the consumer's
-  # actual file set). Keep in lockstep with mix.exs `files:`; the exact-set
-  # check reds in BOTH directions the moment either side drifts.
-  @expected_files MapSet.new(
-                    Path.wildcard("documentation/**/*.{md,livemd}") ++
-                      [
-                        ".formatter.exs",
-                        "CHANGELOG.md",
-                        "CODE_OF_CONDUCT.md",
-                        "CONTRIBUTING.md",
-                        "documentation/tutorials/notebooks/registry.txt",
-                        "IPR.md",
-                        "LICENSE",
-                        "NOTICE",
-                        "README.md",
-                        "SECURITY.md",
-                        "usage-rules.md",
-                        "lib/bounded_authority_report_adapter.ex",
-                        "lib/bounded_authority_report_adapter/content_signer.ex",
-                        "lib/bounded_authority_report_adapter/custody.ex",
-                        "lib/bounded_authority_report_adapter/options.ex",
-                        "lib/bounded_authority_report_adapter/telemetry.ex",
-                        "lib/bounded_authority_report_adapter/v3.ex",
-                        "lib/mix/tasks/bounded_authority_report_adapter.doctor.ex",
-                        "lib/mix/tasks/bounded_authority_report_adapter.install.ex",
-                        "examples/files/signing-flow.svg",
-                        "mix.exs"
-                      ]
-                  )
 
   # The consumer smoke's pinned time + request fields (the conformance
   # round-trip's adapter-coherent bar, mirrored self-contained).
@@ -102,7 +70,7 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
       extract_tar!(archive_path, outer_root)
       extract_tar!(Path.join(outer_root, "contents.tar.gz"), package_root)
 
-      check_exact_files!(package_root)
+      check_exact_files!(package_root, source_root, to_string(config[:app]))
       check_metadata!(Path.join(outer_root, "metadata.config"), version, requirements)
       compile_package!(package_root)
       compile_consumer!(consumer_root, package_root)
@@ -171,7 +139,16 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
 
   ## checks
 
-  defp check_exact_files!(package_root) do
+  defp check_exact_files!(package_root, source_root, app) do
+    expected =
+      source_root
+      |> Path.join(".github/hex-packages.json")
+      |> File.read!()
+      |> :json.decode()
+      |> Map.fetch!(app)
+      |> Map.fetch!("files")
+      |> MapSet.new()
+
     # Recursive File.ls! walk, never Path.wildcard: a wildcard skips dotfiles
     # by default, so a dotfile in the archive would escape the census.
     actual =
@@ -180,9 +157,9 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
       |> Enum.map(&Path.relative_to(&1, package_root))
       |> MapSet.new()
 
-    unless actual == @expected_files do
-      missing = @expected_files |> MapSet.difference(actual) |> Enum.sort()
-      unexpected = actual |> MapSet.difference(@expected_files) |> Enum.sort()
+    unless actual == expected do
+      missing = expected |> MapSet.difference(actual) |> Enum.sort()
+      unexpected = actual |> MapSet.difference(expected) |> Enum.sort()
 
       fail!(
         "package file census mismatch; missing=#{inspect(missing)} " <>

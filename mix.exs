@@ -55,50 +55,11 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
     ]
   end
 
-  # `mix ci`: local CI parity: reproduces .github/workflows/ci.yml step-for-
-  # step on the pinned dev lane (every library-job step + the example job's
-  # steps) with zero GitHub Actions spend.
-  # NO env(1) re-exec: the FIRST step is an env guard that refuses any boot
-  # other than MIX_ENV=test (a :dev compile skips test/support and its warnings)
-  # with the invocation in its message; every later step is a plain task
-  # name. The example job runs through scripts/ci_example.exs, preserving the
-  # step-for-step order and abort-on-first-red semantics. Not reproduced
-  # locally: checkout/setup-beam (asdf here), the OTP matrix dimension.
   defp aliases do
     [
       "sbom.generate": ["run --no-start scripts/generate_release_sbom.exs"],
       "privacy.hooks": ["cmd python3 scripts/test_private_identifier_guard.py"],
-      ci: [
-        "run --no-start scripts/ci_env_guard.exs",
-        # job: gate (the library)
-        "deps.get --check-locked",
-        "privacy.hooks",
-        "format --check-formatted",
-        "compile --warnings-as-errors",
-        "credo --strict",
-        # The gate battery (parity with the sibling-standard batteries): coverage
-        # floor, dialyzer (PLT + analysis under :test so test/support/ is in the
-        # paths, so their warnings are seen), doc warnings, and the LIBRARY's own advisory
-        # audits (the example job has always audited its own lock; the library's
-        # lock is now audited too). `test --cover` is the only test step: Mix runs a task once per
-        # invocation, so a plain "test" before it made this step a silent no-op locally.
-        "test --cover",
-        "dialyzer",
-        "docs --warnings-as-errors",
-        "cmd python3 scripts/check_doc_links.py doc",
-        "hex.audit",
-        "deps.audit",
-        # The shipped-artifact gate: builds the exact Hex archive, proves its
-        # census/metadata, and compiles + smoke-runs a consumer against the
-        # UNPACKED package (scripts/check_package.exs; scratch-cleaned).
-        "run --no-start scripts/check_package.exs",
-        # Two cache-isolated builds of the exact archive must agree byte for
-        # byte (the release-candidate reproducibility gate).
-        "run --no-start scripts/check_reproducible.exs",
-        # job: example (the workflow's working-directory: examples/edge_agent)
-        "run --no-start scripts/ci_example.exs",
-        "cmd elixir scripts/check_livebooks.exs --local"
-      ]
+      ci: ["cmd bash scripts/quality.sh"]
     ]
   end
 

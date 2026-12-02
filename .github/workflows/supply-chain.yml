@@ -23,7 +23,7 @@ jobs:
   attest:
     name: Attest trusted package
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # run 42809482079; same keyless download and attestation steps.
+    timeout-minutes: 5 # Slowest green 29s + 271s margin, run 45024224142.
     permissions:
       contents: read
       id-token: write
