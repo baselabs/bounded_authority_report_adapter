@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Read shared toolchains
+      - name: Read toolchain pins for the BEAM matrix
         id: versions
         run: scripts/toolchain.sh >> "$GITHUB_OUTPUT"
 
