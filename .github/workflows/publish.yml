@@ -168,13 +168,13 @@ jobs:
       - name: Install the Hex client pinned by the release action
         working-directory: ${{ runner.temp }}
         run: |
-          version="$(curl -fsSL 'https://raw.githubusercontent.com/baselabs/.github/654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2/.github/actions/hex-publish/hex-version')"
+          version="$(curl -fsSL 'https://raw.githubusercontent.com/baselabs/.github/fe2c1212960622307bcd496b89bc9a04f4016867/.github/actions/hex-publish/hex-version')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test ! -e mix.exs
           mix local.hex "$version" --force
       - name: Upload qualified Hex archives
         id: upload
-        uses: baselabs/.github/.github/actions/hex-publish@654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
+        uses: baselabs/.github/.github/actions/hex-publish@fe2c1212960622307bcd496b89bc9a04f4016867
         with:
           operation: upload
           package: bounded_authority_report_adapter
@@ -224,13 +224,13 @@ jobs:
       - name: Install the Hex client pinned by the release action
         working-directory: ${{ runner.temp }}
         run: |
-          version="$(curl -fsSL 'https://raw.githubusercontent.com/baselabs/.github/654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2/.github/actions/hex-publish/hex-version')"
+          version="$(curl -fsSL 'https://raw.githubusercontent.com/baselabs/.github/fe2c1212960622307bcd496b89bc9a04f4016867/.github/actions/hex-publish/hex-version')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test ! -e mix.exs
           mix local.hex "$version" --force
       - name: Verify served Hex archives
         id: served
-        uses: baselabs/.github/.github/actions/hex-publish@654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2
+        uses: baselabs/.github/.github/actions/hex-publish@fe2c1212960622307bcd496b89bc9a04f4016867
         with:
           operation: read-back
           package: bounded_authority_report_adapter
@@ -297,7 +297,7 @@ jobs:
       - name: Install the Hex client pinned by the release action
         working-directory: ${{ runner.temp }}
         run: |
-          version="$(curl -fsSL 'https://raw.githubusercontent.com/baselabs/.github/654fcd0ef63daf8e3f79dfeb4ca900adffd0d4e2/.github/actions/hex-publish/hex-version')"
+          version="$(curl -fsSL 'https://raw.githubusercontent.com/baselabs/.github/fe2c1212960622307bcd496b89bc9a04f4016867/.github/actions/hex-publish/hex-version')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test ! -e mix.exs
           mix local.hex "$version" --force
