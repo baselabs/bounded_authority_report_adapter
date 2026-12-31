@@ -542,8 +542,8 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
   # segments (protected=0, payload=1), flips an interior NON-STRUCTURAL byte
   # (walking backward from the end past `}`/structural bytes) so the re-encoded
   # segment stays VALID JSON with a CHANGED value: forcing the red through a
-  # signed-field binding or signature check, NOT a malformed-JSON parse reject. For the signature segment (2), flips the last byte (a signature
-  # byte, not JSON).
+  # signed-field binding or signature check, NOT a malformed-JSON parse reject.
+  # For the signature segment (2), flips the last byte (a signature byte, not JSON).
   defp flip_segment_byte(compact, segment_index) do
     segments = String.split(compact, ".")
     {seg_b64, rest} = List.pop_at(segments, segment_index)

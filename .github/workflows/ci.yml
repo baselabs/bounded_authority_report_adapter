@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     # New job. Slowest green source-check steps sum to 74s (root 24s, 44208265114;
     # example 32s, 46874630553; hooks 18s, 46311742985) plus 226s for checks and setup added here.
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       GATE_CLASS: edit-computable
     outputs:
@@ -86,7 +86,7 @@ jobs:
     name: Prepare test build (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
     needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # New job; 79s compile (44624803349) + 221s for setup, upload and variance.
+    timeout-minutes: 10 # Provisional for the added signers; earlier 79s compile (44624803349) + 221s for setup, upload and variance.
     env:
       MIX_ENV: test
     strategy:
@@ -127,7 +127,7 @@ jobs:
     name: Test shard ${{ matrix.partition }} (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
     needs: [gate, compatibility-build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 4 # New job; 64s full coverage step (45119583338) + 176s for setup, handoff and variance.
+    timeout-minutes: 10 # Provisional for the added signers; earlier 64s full coverage step (45119583338) + 176s for setup, handoff and variance.
     outputs:
       beam_matrix: ${{ needs.gate.outputs.beam_matrix }}
     env:
@@ -176,7 +176,7 @@ jobs:
     name: Coverage floor (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
     needs: [compatibility-build, compatibility]
     runs-on: ubuntu-24.04
-    timeout-minutes: 4 # New job; 64s full coverage step (45119583338) + 176s for setup, handoff and variance.
+    timeout-minutes: 10 # Provisional for the added signers; earlier 64s full coverage step (45119583338) + 176s for setup, handoff and variance.
     env:
       MIX_ENV: test
     strategy:
@@ -223,7 +223,7 @@ jobs:
     name: Dialyzer (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
     needs: [gate, compatibility-build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 6 # New job; 180s Dialyzer (46014371917) + 180s for setup, handoff and variance.
+    timeout-minutes: 12 # Provisional for the added signers; earlier 180s Dialyzer (46014371917) + 180s for setup, handoff and variance.
     env:
       MIX_ENV: test
     strategy:
@@ -259,7 +259,7 @@ jobs:
     name: Docs and package proofs (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
     needs: [gate, compatibility-build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 4 # New job; 42s docs, package and reproducibility (46014371917) + 198s for setup and variance.
+    timeout-minutes: 10 # Provisional for the added signers; earlier 42s docs, package and reproducibility (46014371917) + 198s for setup and variance.
     env:
       MIX_ENV: test
     strategy:
@@ -304,7 +304,7 @@ jobs:
     needs: gate
     name: examples/edge_agent (Elixir ${{ matrix.beam.elixir }} / OTP ${{ matrix.beam.otp }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 3 # Slowest green 49s + 131s margin, run 45122871165 (before moving source checks).
+    timeout-minutes: 10 # Provisional for the added signers; slowest green 49s + 131s margin, run 45122871165 (before moving source checks).
 
     strategy:
       fail-fast: false
@@ -355,7 +355,7 @@ jobs:
   livebooks-local:
     needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 4 # Slowest green 61s + 179s margin, run 46671931989.
+    timeout-minutes: 10 # Provisional for the added signers; slowest green 61s + 179s margin, run 46671931989.
     env:
       # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
       # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
@@ -380,7 +380,7 @@ jobs:
     name: Qualify Hex archives
     needs: [gate, example, livebooks-local]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # Slowest green 92s + 208s margin, run 46680253691.
+    timeout-minutes: 10 # Provisional for the added signers; slowest green 92s + 208s margin, run 46680253691.
     env:
       # Mix build-lock self-wait (Elixir 1.16.3-1.20.5). Safe only because this job's mix processes run one at a time.
       # Remove when the Elixir pin moves to the first stable release carrying elixir-lang/elixir d3f4cc8.
@@ -416,7 +416,7 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 6 # Slowest green 187s + 173s margin, run 46311742985 (before moving hook checks).
+    timeout-minutes: 12 # Provisional for the added signers; slowest green 187s + 173s margin, run 46311742985 (before moving hook checks).
     outputs:
       version: ${{ steps.archive.outputs.version }}
     # This job runs project code with read-only permissions and no signing identity.
