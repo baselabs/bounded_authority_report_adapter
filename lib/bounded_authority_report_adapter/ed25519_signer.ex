@@ -112,12 +112,14 @@ defmodule BoundedAuthorityReportAdapter.Ed25519Signer do
 
   def action_approval(input, handle, opts) do
     Telemetry.sign_span(:action_approval, fn ->
-      ContentSigner.approval(input, opts, fn assertion, bounds ->
-        with {:ok, snapshot} <- Custody.snapshot(handle, :ed25519, :action_approval),
-             :ok <- accept_approval_key(snapshot.public_key),
-             do: produce_content(assertion, snapshot, bounds)
-      end)
+      ContentSigner.approval(input, opts, &sign_approval(&1, handle, &2))
     end)
+  end
+
+  defp sign_approval(assertion, handle, bounds) do
+    with {:ok, snapshot} <- Custody.snapshot(handle, :ed25519, :action_approval),
+         :ok <- accept_approval_key(snapshot.public_key),
+         do: produce_content(assertion, snapshot, bounds)
   end
 
   defp produce_content(assertion, snapshot, bounds) do
