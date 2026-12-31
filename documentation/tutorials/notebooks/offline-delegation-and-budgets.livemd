@@ -300,7 +300,7 @@ expected_chain = %Delegation.Expected{
 {:ok, chain_facts} = Delegation.check_chain(chain, expected_chain)
 
 {:ok, %{grant: wide_grant}} =
-  Adapter.sign_delegated_grant(%{link | offline: %{limits | count: 9}}, tablet)
+  Adapter.sign_delegated_grant(%{link | offline: %{link.offline | count: 9}}, tablet)
 
 {
   Enum.map(chain_facts.offline_path, &{&1.count, &1.value}),
