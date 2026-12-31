@@ -1,19 +1,19 @@
 defmodule EdgeAgentTest do
   @moduledoc """
-  RA9 acceptance: the end-to-end round-trip through real HTTP (Req POST → Bandit
-  → `check_envelope/2`), plus the four rejection classes that prove the receiver's
+  The end-to-end round trip through real HTTP (a Req POST to Bandit, verified by
+  `check_envelope/2`), plus the four rejection classes that prove the receiver's
   defenses are real, not vacuous:
 
-    1. **Happy path**: `EdgeAgent.run/1` (the actual ROADMAP-named flow: mint →
-       `sign_report/3` → POST) is accepted (`200`).
-    2. **Tampered proof**: one flipped proof byte → `401` (the crypto is real).
+    1. **Happy path**: `EdgeAgent.run/1` (mint, `sign_report/3`,
+       POST) is accepted (`200`).
+    2. **Tampered proof**: one flipped proof byte returns `401`.
     3. **Stranger's proof**: a proof signed by a key the grant was NOT issued to
-       → `401` (BAP's holder↔grant thumbprint binding, `runtime.ex:482`).
+       returns `401` (the grant binds the holder's thumbprint).
     4. **Wrong identity**: a valid envelope presented to a receiver expecting a
-       DIFFERENT identity → `401` (the §8 binding is non-vacuous: `check_envelope`
-       PASSED, the binding caught it).
+       DIFFERENT identity returns `401` (`check_envelope` passed; the identity binding
+       caught it).
     5. **Replayed nonce**: a byte-identical second request within the proof
-       window → `401` (the §9 replay ledger is non-vacuous).
+       window returns `401` (the replay ledger).
 
   `async: false`: the nonce ledger is a named ETS table shared across receivers.
   """
@@ -44,7 +44,7 @@ defmodule EdgeAgentTest do
     %{url: url}
   end
 
-  describe "the happy path (RA9 acceptance)" do
+  describe "the happy path" do
     test "EdgeAgent.run/1 signs + POSTs and the receiver accepts (200)", %{url: url} do
       assert {:ok, 200, "accepted"} = EdgeAgent.run(receiver_url: url)
     end
@@ -102,10 +102,10 @@ defmodule EdgeAgentTest do
     end
   end
 
-  describe "rejection: the §8 identity binding is real" do
+  describe "rejection: identity binding" do
     test "a valid envelope presented to a receiver expecting a DIFFERENT identity is rejected (401)" do
       # check_envelope would PASS here (grant issued to A, proof by A), but the
-      # receiver's expected identity is B: the §8 binding must catch it.
+      # receiver's expected identity is B: the identity binding must catch it.
       port = free_port()
       wrong_url = "http://127.0.0.1:#{port}/report"
 
@@ -129,7 +129,7 @@ defmodule EdgeAgentTest do
     end
   end
 
-  describe "rejection: the §9 replay ledger is real" do
+  describe "rejection: replay ledger" do
     test "a replayed nonce (same identity) is rejected on the second request (401)", %{url: url} do
       {grant, proof, invocation_id, nonce} = signed_envelope()
 

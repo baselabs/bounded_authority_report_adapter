@@ -3,13 +3,8 @@ import Config
 # Self-enforcing toolchain: the repository refuses to build on an
 # Erlang/OTP major outside the supported set: every major on which the
 # dependency stack actually compiles for the supported Elixir line
-# (1.18/1.19/1.20). Probed 2026-09-16 four ways: asdf list-all, the official
-# elixir docker tags, bob (repo.hex.pm) builds, AND compile probes. OTP 25
-# and 26 are EXCLUDED despite having images:
-# bounded_authority_protocol 0.4.0's codecs decode through :json
-# (deps/.../v1/json.ex:73), which enters stdlib in OTP 27: proven by probe
-# (`code:ensure_loaded(json)` -> {error,nofile} on 25 and 26; the battery's
-# test/support corpus parsing raises UndefinedFunctionError :json on both).
+# (1.18/1.19/1.20). OTP 25 and 26 are excluded: bounded_authority_protocol decodes through
+# :json, which enters stdlib in OTP 27.
 # This file is NOT shipped: `files:` in mix.exs excludes config/ (the
 # exact-set census in scripts/check_package.exs proves it), so the assert
 # governs THIS repository's builds only, never a consumer's.

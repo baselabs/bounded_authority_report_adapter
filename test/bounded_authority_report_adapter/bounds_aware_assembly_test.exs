@@ -2,6 +2,10 @@ defmodule BoundedAuthorityReportAdapter.BoundsAwareAssemblyTest do
   use ExUnit.Case, async: true
 
   alias BoundedAuthorityProtocol.V1
+  alias BoundedAuthorityReportAdapter, as: Adapter
+  alias BoundedAuthorityReportAdapter.AcpFixtures
+  alias BoundedAuthorityReportAdapter.AcpTestHandle
+  alias BoundedAuthorityReportAdapter.GrantSiblingFixtures
   alias BoundedAuthorityReportAdapter.Keys.RawKey
   alias BoundedAuthorityReportAdapter.TestKeys
 
@@ -18,34 +22,88 @@ defmodule BoundedAuthorityReportAdapter.BoundsAwareAssemblyTest do
     end
   end
 
-  test "the shared tail and every caller carry one bounds binding into their assembler" do
-    source = File.read!("lib/bounded_authority_report_adapter.ex")
+  test "every grant, budget, response and query signer applies the caller's compact ceiling" do
+    c = AcpFixtures.new(&start_supervised!/1)
+    child = GrantSiblingFixtures.delegated(c, &start_supervised!/1)
 
-    # Each caller passes the snapshot and the producer's bounds into the shared tail.
-    tail_call = ~r/sign_and_assemble\(\s*snapshot,\s*signing_input,\s*bounds,\s*&([\w.]+)\/3\s*\)/
-    assemblers = for [_, assembler] <- Regex.scan(tail_call, source), do: assembler
+    for {field, sign} <- profile_cases(c, child) do
+      assert {:ok, signed} = sign.(%{}), inspect(field)
+      size = signed |> Map.fetch!(field) |> byte_size()
 
-    assert Enum.frequencies(assemblers) == %{
-             "assemble_standard_compact" => 4,
-             "LocalLoopbackHttp.assemble_compact" => 1
-           }
+      assert {:ok, _} = sign.(%{compact_bytes: size}), inspect(field)
 
-    assert source =~ "defp sign_and_assemble(snapshot, signing_input, bounds, assembler)"
-    assert source =~ "assembler.(signing_input, signature, bounds)"
+      assert {:error, {:producer_error, :invalid}} = sign.(%{compact_bytes: size - 1}),
+             inspect(field)
+    end
+  end
 
-    # The standard wrapper binds that same bounds into BAP's standard assembler...
-    assert source =~
-             "BoundedAuthorityProtocol.V1.assemble_compact(signing_input, signature, bounds)"
+  defp profile_cases(c, child) do
+    issuer = {AcpTestHandle, c.issuer}
+    holder = {AcpTestHandle, c.holder}
+    offline = Map.put(c.grant_input, :limits, GrantSiblingFixtures.limits())
+    digest = :crypto.hash(:sha256, c.grant)
 
-    refute source =~ "BoundedAuthorityProtocol.V1.assemble_compact(signing_input, signature)"
+    assertion = %{
+      jti: "urn:example:budget:ceiling",
+      iss: c.grant_input.issuer,
+      aud: hd(c.grant_input.audiences),
+      grant_digest: digest,
+      currency: "USD",
+      cap: 100,
+      spent: 25,
+      seq: 1,
+      window_start: 130,
+      window_end: 180,
+      iat: 140
+    }
 
-    # ...and the local-loopback path selects BAP's PROFILE assembler (assembly
-    # is delegated, never recreated locally), which receives the same bounds.
-    assert source =~ "&LocalLoopbackHttp.assemble_compact/3"
+    window = %{
+      jti: "urn:example:budget-window:ceiling",
+      iss: c.grant_input.issuer,
+      aud: hd(c.grant_input.audiences),
+      budget: "urn:example:budget:ceiling",
+      unit: "USD",
+      grant_digest: digest,
+      allot: 100,
+      seq: 1,
+      window_start: 100,
+      window_end: 200,
+      iat: 100,
+      nbf: 100,
+      exp: 200
+    }
 
-    # The profile assembler must not be the /2-arity form (which would silently
-    # drop the caller's bounds).
-    refute source =~ "LocalLoopbackHttp.assemble_compact(signing_input, signature)\n"
+    response = %{
+      iss: c.grant_input.issuer,
+      aud: hd(c.grant_input.audiences),
+      iat: 150,
+      status: 200,
+      request_digest: :crypto.hash(:sha256, "request"),
+      content: "ok",
+      context_digest: :crypto.hash(:sha256, "context"),
+      provenance: ["example"]
+    }
+
+    query = %{
+      grant_compact: c.grant,
+      invocation_id: AcpFixtures.invocation(),
+      operation: "record",
+      query: AcpFixtures.query()
+    }
+
+    [
+      {:grant, &Adapter.sign_offline_grant(offline, issuer, bounds: &1)},
+      {:grant, &Adapter.sign_delegated_grant(child.input, holder, bounds: &1)},
+      {:budget_assertion, &Adapter.sign_budget_assertion(assertion, issuer, bounds: &1)},
+      {:budget_window, &Adapter.sign_budget_window(window, issuer, bounds: &1)},
+      {:signed_response, &Adapter.sign_signed_response(response, issuer, bounds: &1)},
+      {:proof,
+       &Adapter.sign_query_projection(query, holder,
+         bounds: &1,
+         issued_at: 150,
+         proof_id: "urn:example:proof:ceiling"
+       )}
+    ]
   end
 
   defp signing_cases do

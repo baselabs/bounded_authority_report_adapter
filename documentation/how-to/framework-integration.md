@@ -4,9 +4,10 @@ Use this guide to integrate the receiving side of a signed request. A receiving 
 uses `bounded_authority_protocol` to verify the grant and holder proof produced by
 `BoundedAuthorityReportAdapter.sign_report/3` and applies its own admission policy.
 
-> **Tested transport example:** the repository's `examples/edge_agent` app demonstrates the cryptographic transport stages: a Plug receiver on Bandit (`EdgeAgent.Receiver`) that retains the raw
-> body, runs the single `with` from §4, binds the holder to the configured identity (§8),
-> and dedupes nonces (§9). Its tests run it over real HTTP.
+> **Tested transport example:** the repository's `examples/edge_agent` app has a Plug receiver on
+> Bandit (`EdgeAgent.Receiver`). It retains the raw body, runs the single `with` from §4, binds the
+> holder to the configured identity (§8) and refuses repeated nonces (§9). Its tests run it over
+> real HTTP.
 
 ## 1. What the adapter produces
 
@@ -66,8 +67,8 @@ This module performs pure envelope verification and the identity binding from §
 copies only the `check_envelope/2` call, without the binding, is open to cross-identity
 replay. The `config` map carries the values your service configures and validates at boot,
 including the contract-major it accepts: 1 (Ed25519 keys, `BoundedAuthorityProtocol.V1`)
-by default, or 3 (P-256 keys, `BoundedAuthorityProtocol.V3`). Both take the same input
-structs.
+by default, 2 (Ed25519 keys, `BoundedAuthorityProtocol.V2`) or 3 (P-256 keys,
+`BoundedAuthorityProtocol.V3`). All take the same input structs.
 
 ```elixir
 defmodule MyApp.EnvelopeVerifier do
@@ -118,6 +119,7 @@ defmodule MyApp.EnvelopeVerifier do
   end
 
   defp protocol(%{contract_major: 3}), do: {:ok, BoundedAuthorityProtocol.V3}
+  defp protocol(%{contract_major: 2}), do: {:ok, BoundedAuthorityProtocol.V2}
   defp protocol(%{contract_major: 1}), do: {:ok, V1}
   defp protocol(config) when not is_map_key(config, :contract_major), do: {:ok, V1}
 
@@ -145,7 +147,7 @@ The holder obtains the same tagged form before calling `sign_report/3`, by decod
 body it is about to send with `V1.Json.decode/2`. The adapter takes `cast_arguments`
 already in that form; it does not convert a map.
 
-The test suite runs this module against real envelopes of both contract-majors: it accepts
+The test suite runs this module against real envelopes of contract-majors 1 and 3: it accepts
 the matching request, and returns `:invalid` for a different identity (including a P-256
 identity whose key differs from the holder's), a different request body, and a missing
 header. The proof binds the decoded body, so a change that decodes to the same value (extra
@@ -192,8 +194,8 @@ protection is keyed by that identity, the replay does not collide with the origi
 the captured request is accepted once per identity.
 
 The fix is the binding in §4. The grant names a holder key by its thumbprint (`cnf.jkt`);
-each identity you authenticate has a holder key (Ed25519 for contract-major 1, P-256 for
-`V3` credentials). After `check_envelope/2` succeeds, check that `facts.holder_thumbprint`
+each identity you authenticate has a holder key (Ed25519 for contract-majors 1 and 2, P-256 for
+contract-major 3). After `check_envelope/2` succeeds, check that `facts.holder_thumbprint`
 equals the RFC 7638 thumbprint of the authenticated identity's own key. A captured envelope
 then verifies only for the identity the grant was issued to.
 

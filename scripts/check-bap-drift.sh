@@ -3,17 +3,17 @@ set -euo pipefail
 
 # check-bap-drift.sh: one-command ecosystem drift check for the protocol dependency.
 #
-# What BARA compiles against is a deliberate, reviewed choice (the lock follows
+# What the adapter compiles against is a deliberate choice (the lock follows
 # published BAP releases; the requirement is a range with a security floor and the wall
 # test's clauses pin the range shape and the locked version). This probe
 # answers, READ-ONLY, the three questions every bump or audit session needs:
 #
-#   1. what BARA locks + requires          (the library and example locks / mix.exs)
+#   1. what the adapter locks + requires   (the library and example locks / mix.exs)
 #   2. what hex.pm publishes               (public API; skipped offline)
 #   3. how far the protocol's main has     (git ls-remote on the remote URL: no fetch,
 #      moved, and what lib/ says             no sibling .git writes, no tag clobber)
 #
-# It reads no consumer's repository: no consumer's pin gates a BARA bump.
+# It reads no consumer's repository: no consumer's pin gates an update here.
 #
 # Verdicts render only from verified inputs; every degraded input prints its own skip
 # line. NOT a gate: exits 0 unless the script itself is broken; it never writes to any
@@ -35,7 +35,7 @@ print_files() {
   done <<<"$1"
 }
 
-# --- 1. BARA's own declaration (the source of truth: never a restated version) ------
+# --- 1. the adapter's own declaration (the source of truth: never a restated version) ------
 lock_entry() {
   sed -nE "/\"$APP\": [{]:hex, :$APP, /p" "$1"
 }
@@ -50,7 +50,7 @@ if [ -z "$locked" ] || [ -z "$requirement" ]; then
   exit 1
 fi
 
-say "BARA:    locks $APP $locked (requirement $requirement)"
+say "adapter: locks $APP $locked (requirement $requirement)"
 if [ "$library_entry" = "$example_entry" ]; then
   say "Example: matches the library's Hex lock entry"
 else
@@ -178,10 +178,10 @@ if [ -n "$hex_latest" ] && [ "$hex_latest" != "?" ] && [ "$hex_latest" != "$lock
       say "  Release span lib/ is NON-EMPTY:"
       print_files "$lib_files"
       say "  A bump classifies these library changes in the bump commit and exercises" \
-          "the consumed surfaces in BARA's suite."
+          "the consumed surfaces in the adapter's suite."
     fi
   else
-    say "  Span UNVERIFIED (remote tags or local objects unavailable): verify first-hand" \
+    say "  Span UNVERIFIED (remote tags or local objects unavailable): check directly" \
         "in the protocol repo before any bump decision."
   fi
 elif [ -n "$hex_latest" ]; then
@@ -189,8 +189,7 @@ elif [ -n "$hex_latest" ]; then
 fi
 
 # Main drift: what protocol main carries past our locked version: the
-# eligibility question for the NEXT bump (cross-vendor note: the header
-# promised this and the script never computed it).
+# eligibility question for the NEXT bump.
 if [ -n "$bap_main" ] && [ -n "$locked_commit" ]; then
   if [ "$locked_commit" = "$bap_main" ]; then
     say "MAIN DRIFT: main and the locked release point to the same commit."

@@ -10,22 +10,21 @@ Requires: nothing beyond this package.
 
 A grant names operations, and each operation can narrow the arguments it allows with
 selectors over the request's `cast_arguments`. The issuer signs them;
-`BoundedAuthorityProtocol.V1.check_envelope/2` (or `BoundedAuthorityProtocol.V3.check_envelope/2`)
+`check_envelope/2` in the protocol module for the grant's major
 enforces them at the verifier; the holder cannot widen them. The adapter also refuses to
 sign a proof for arguments outside them, with `{:error, :selector_mismatch}`, before
 calling custody. The verifier's check still decides.
 
-| Selector | Contract-major 1 (`BoundedAuthorityReportAdapter`) | Contract-major 3 (`.V3`) |
-|---|---|---|
-| `:all`: any arguments | yes | yes |
-| `{:equals, path, value}`: the value at `path` equals `value` | yes | yes |
-| `{:one_of, path, values}`: it equals one of `values` | yes | yes |
-| `{:lte, path, bound}` / `{:gte, path, bound}`: inclusive numeric range | no | yes |
+| Selector | Major 1 (root module) | Major 2 (`V2`) | Major 3 (`V3`) |
+|---|---|---|---|
+| `:all`: any arguments | yes | yes | yes |
+| `{:equals, path, value}`: the value at `path` equals `value` | yes | yes | yes |
+| `{:one_of, path, values}`: it equals one of `values` | yes | yes | yes |
+| `{:lte, path, bound}` / `{:gte, path, bound}`: inclusive numeric range | no | yes | yes |
 
 A `path` is a list of object member names; values use the protocol's tagged form
 (`{:string, s}`, `{:integer, n}`, `{:float, f}`, `{:boolean, b}`, `{:array, list}`,
-`{:object, members}`). Write whole numbers as `{:integer, n}`: with protocol 1.0 the grant
-producer refuses a float-tagged whole number such as `{:float, 2.0}` in any selector value
+`{:object, members}`). Write whole numbers as `{:integer, n}`: the grant producer refuses a float-tagged whole number such as `{:float, 2.0}` in any selector value
 or range bound, and `sign_grant/3` returns `{:error, {:producer_error, :invalid}}`
 ([errors](../reference/errors.md#selector-values-and-erratum-6)).
 
@@ -119,7 +118,8 @@ reserve_v1 = &reserve.(BoundedAuthorityReportAdapter, V1, stock_grant, holder, t
 #=> {true, {:error, :selector_mismatch}, {:error, :selector_mismatch}}
 ```
 
-Contract-major 3 adds inclusive ranges. Use the same development-only P-256 handle as
+Contract-majors 2 and 3 add inclusive ranges. This example uses major 3. For Ed25519 keys, use
+`V2.Operation` with `BoundedAuthorityReportAdapter.V2` in the same way. Use the same development-only P-256 handle as
 in the V3 API reference to run this example without a remote custodian. It uses real
 local cryptography; never use these deterministically derived development keys in
 production.
@@ -304,6 +304,9 @@ role_attestation = [compact: attestation, attestor: trusted_attestor, now: now]
 }
 #=> {{:error, :invalid_role_attestation}, {:error, :invalid_role_attestation}, {:error, :invalid_role_attestation}}
 ```
+
+`sign_offline_grant/3`, `sign_budget_assertion/3`, `sign_budget_window/3` and
+`BoundedAuthorityReportAdapter.V2.sign_grant/3` accept the same option.
 
 The role-attestation profile binds Ed25519 keys, so `BoundedAuthorityReportAdapter.V3.sign_grant/3`
 refuses the option with `{:error, :invalid_role_attestation}`.

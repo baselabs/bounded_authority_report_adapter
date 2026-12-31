@@ -1,8 +1,7 @@
 defmodule BoundedAuthorityReportAdapter.LocalLoopbackCorpusTest do
   @moduledoc """
   Executes BAP's COMPLETE packaged local-loopback profile corpus through the
-  dependency: the profile-side acceptance oracle for the 0.3.0 pin (the
-  standard corpus stays discharged by `conformance_roundtrip_test.exs`).
+  dependency. `conformance_roundtrip_test.exs` covers the standard corpus.
 
   Coverage (every certified case, no sampling):
 
@@ -15,7 +14,7 @@ defmodule BoundedAuthorityReportAdapter.LocalLoopbackCorpusTest do
       (`decode_local`, `decode_standard`, `envelope_local`) against the
       dependency's profile decoder, the standard decoder, and the profile
       envelope verifier with the corpus's own `expected_overrides` derivation
-      (mirrors BAP's own runner, read first-hand).
+      (as in BAP's own runner).
     * **36 URI cases**: `normalize_uri/2` against each case's declared
       accept/reject (the exact admission code `sign_local_loopback_report/3`
       delegates to).

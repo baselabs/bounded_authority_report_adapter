@@ -7,7 +7,7 @@ Elixir blocks after installation in order in one `iex -S mix` session.
 ## Install
 
 ```elixir
-{:bounded_authority_report_adapter, "~> 2.0"}
+{:bounded_authority_report_adapter, "~> 2.1"}
 ```
 
 Add that line to `deps/0` in `mix.exs` and run `mix deps.get`. See
@@ -31,11 +31,13 @@ only that module understands. The adapter asks the handle for its public key, as
 sign the exact bytes the protocol package produced, checks the signature against that
 public key, and assembles the compact form.
 
-Holders use it to sign proofs. Issuers can use it to sign grants. Any key holder can use it
-to sign boundary anchors, key transitions and content assertions. Verifying is the protocol
-package's job (`BoundedAuthorityProtocol.V1.check_envelope/2` and the other verify
-functions); this adapter is not a general credential verifier. It self-verifies its signatures and
-can verify an optional Ed25519 role attestation.
+Holders use it to sign proofs. Issuers can use it to sign grants and budgets. Services and agent
+hosts can use it to sign responses and session statements. The
+[signing boundary](../topics/concepts/signing-boundary.md#what-the-adapter-signs) lists every object.
+
+Verifying is the protocol package's job (`BoundedAuthorityProtocol.V1.check_envelope/2` and the other
+verify functions). This adapter is not a general credential verifier. It checks its own signatures
+and can verify an optional Ed25519 role attestation.
 
 ## 1. A development key handle
 
@@ -64,9 +66,10 @@ defmodule MyApp.DevKey do
     end
   end
 
-  defp purposes(:issuer), do: [:grant]
-  defp purposes(:holder), do: [:holder_proof, :loopback_proof, :chain_anchor, :key_transition,
-    :content_assertion, :diagnostic_probe]
+  defp purposes(:issuer), do: ~w(grant offline_grant budget_window budget_assertion)a
+  defp purposes(:holder), do: ~w(holder_proof loopback_proof artifact_proof delegated_grant
+    permission_answer_proof chain_anchor key_transition content_assertion diagnostic_probe)a
+  defp purposes(:host), do: ~w(signed_response enforcement_acknowledgment federation_envelope)a
   defp purposes(:reviewer), do: [:action_approval]
 
   defp private_key({kind, name}),
@@ -113,7 +116,7 @@ now = System.system_time(:second)
   )
 ```
 
-A handle that declares `:holder` cannot sign a grant:
+The holder key's version does not allow the `:grant` purpose, so it cannot sign a grant:
 
 ```elixir
 BoundedAuthorityReportAdapter.sign_grant(%{}, holder)
@@ -148,7 +151,6 @@ the grant's `nbf` and before its `exp`. The default issue time is the current Un
 time. The grant must name the operation, and the arguments must satisfy its selectors.
 The signer returns `:holder_key_mismatch`, `:grant_window_mismatch`,
 `:operation_mismatch` or `:selector_mismatch` before calling custody to sign.
-
 
 The grant comes back unchanged; the proof is new. The adapter verifies the proof's
 signature against the holder's public key before returning it, so a handle that signs
@@ -227,7 +229,8 @@ mix bounded_authority_report_adapter.doctor --handle MyApp.DevKey \
 
 With `:diagnostic_probe` enabled, the doctor signs and verifies its fixed probe and checks
 that custody refuses the same bytes under a real signing purpose.
-For an ES256 (P-256) handle, use `--major 3` and see [Key custody](../topics/concepts/key-custody.md).
+Use `--major 2` when the key signs contract-major-2 objects. For an ES256 (P-256) handle, use
+`--major 3` and see [Key custody](../topics/concepts/key-custody.md).
 
 ## Host admission before effects
 
@@ -241,6 +244,10 @@ any effect. The [framework guide](../how-to/framework-integration.md) gives the 
 Read [holder requests](../topics/concepts/holder-requests.md), [grants and roles](../topics/concepts/grants-and-roles.md),
 [key custody](../topics/concepts/key-custody.md), [anchors and rotation](../how-to/anchors-and-rotation.md),
 [content assertions](../topics/concepts/content-assertions.md) and [local loopback](../how-to/local-loopback.md).
+
+For more objects, see [offline use, delegation and budgets](../how-to/offline-delegation-and-budgets.md),
+[files, queries and responses](../how-to/files-queries-and-responses.md) and
+[Agent Client Protocol sessions](../how-to/sign-agent-client-protocol.md).
 
 Then use [framework integration](../how-to/framework-integration.md), [security](../topics/concepts/security.md),
 [operations](../how-to/operations.md), [telemetry](../topics/reference/telemetry.md), [errors](../topics/reference/errors.md),

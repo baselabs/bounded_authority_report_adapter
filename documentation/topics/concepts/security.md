@@ -58,6 +58,13 @@ clock skew and the invocation identity through grant expiry plus skew. See
 sign a grant. Configure the issuer key at the verifier independently. An Ed25519 signer
 can also require a `:role_attestation` for the issuer role and exact snapshot key.
 
+**Misuse: treating a signed limit as an enforced limit.** Offline grants, budget assertions and
+budget windows carry numbers. The adapter signs them and counts nothing. An accepting host that
+does not reserve each use in durable storage can exceed every limit.
+
+**Misuse: treating an enforcement acknowledgment as a tested sandbox.** The signature shows that
+the agent host made the statement. It does not show that the limits work.
+
 **Misuse: putting values in telemetry metadata.** A key id in an event label is key
 material in every downstream sink (logs, metric labels, dashboards), and the stream is no
 longer safe to ship anywhere. The emitters validate their shape so this cannot be

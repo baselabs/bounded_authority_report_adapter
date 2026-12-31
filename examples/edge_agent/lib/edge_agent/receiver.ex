@@ -61,7 +61,7 @@ defmodule EdgeAgent.Receiver do
     # Resolve the trusted issuer + expected-identity keys ONCE at server start
     # (boot-validated), not per request: a malformed config fails loudly at boot
     # rather than as a 401 storm. The expected identity is overridable per
-    # receiver instance (used by the wrong-identity tripwire test); the default is
+    # receiver instance (used by the wrong-identity test); the default is
     # the configured holder key (the demo's stand-in for the transport identity).
     #
     # Loopback mode (profile: :local_loopback) is BOUND to the listener: the

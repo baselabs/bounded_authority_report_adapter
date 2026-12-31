@@ -1,6 +1,6 @@
 defmodule BoundedAuthorityReportAdapter.TestHandles do
   @moduledoc """
-  Test-only key-handle modules for the sign_report (RA1) + sign_anchor (RA4) suites.
+  Test-only key-handle modules for the signing suites.
 
   These live in `test/support/` (compiled in `:test` via `mix.exs`
   `elixirc_paths`) so they are always loaded when the tests run: defining
@@ -12,7 +12,7 @@ defmodule BoundedAuthorityReportAdapter.TestHandles do
 end
 
 defmodule CountingKeyHandle do
-  @moduledoc "Counts sign/3 calls: the C1 tripwire (asserts exactly one signing call)."
+  @moduledoc "Counts sign/3 calls, so a test can assert exactly one."
   @behaviour BoundedAuthorityReportAdapter
 
   @key {__MODULE__, :sign_count}
@@ -31,7 +31,7 @@ defmodule CountingKeyHandle do
 end
 
 defmodule CapturingKeyHandle do
-  @moduledoc "Captures the message handed to sign/3: the no-canonical-bytes-fork tripwire."
+  @moduledoc "Captures the message handed to sign/3."
   @behaviour BoundedAuthorityReportAdapter
 
   @key {__MODULE__, :message}
@@ -230,7 +230,7 @@ defmodule GrantIssuerHandle do
 
   @impl true
   def key_snapshot({public_key, _private_key} = reference),
-    do: {:ok, {@issuer_kid, public_key, [:grant], reference}}
+    do: {:ok, {@issuer_kid, public_key, [:grant, :budget_window], reference}}
 
   @impl true
   def sign(_purpose, message, {_public_key, private_key}) do
@@ -294,7 +294,7 @@ defmodule GrantRolelessHandle do
 end
 
 defmodule GrantCapturingKeyHandle do
-  @moduledoc "Captures the sign/3 message: the no-canonical-bytes-fork tripwire for sign_grant."
+  @moduledoc "Captures the message sign_grant hands to sign/3."
   @behaviour BoundedAuthorityReportAdapter
   @key {__MODULE__, :message}
 

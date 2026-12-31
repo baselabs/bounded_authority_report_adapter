@@ -7,7 +7,7 @@ defmodule BoundedAuthorityReportAdapter.DriftProbeTest do
     base =
       Path.join(
         System.tmp_dir!(),
-        "bara-drift-probe-#{System.pid()}-#{System.unique_integer([:positive, :monotonic])}"
+        "adapter-drift-probe-#{System.pid()}-#{System.unique_integer([:positive, :monotonic])}"
       )
 
     repo = Path.join(base, "bounded_authority_report_adapter")
@@ -38,11 +38,11 @@ defmodule BoundedAuthorityReportAdapter.DriftProbeTest do
 
   test "the probe reads no consumer repository, even when one is checked out beside it",
        context do
-    # ADR-0023: no consumer's pin gates a BARA bump, so the probe never reads one. A
+    # No consumer's pin gates a dependency update, so the probe never reads one. A
     # sibling checkout carrying a protocol pin must leave no trace in the output.
     write_executable!(Path.join(context.bin, "curl"), "#!/bin/sh\nexit 7\n")
 
-    consumer = Path.join(context.base, "bounded_authority")
+    consumer = Path.join(context.base, "consumer_app")
     File.mkdir_p!(consumer)
     File.write!(Path.join(consumer, "mix.exs"), ~S|{:bounded_authority_protocol, "== 0.2.0"}|)
 
@@ -53,9 +53,9 @@ defmodule BoundedAuthorityReportAdapter.DriftProbeTest do
 
     {output, 0} = run_probe(context)
 
-    assert output =~ "BARA:    locks bounded_authority_protocol"
+    assert output =~ "adapter: locks bounded_authority_protocol"
     refute output =~ "0.2.0"
-    refute output =~ ~r/^BA:/m
+    refute output =~ "consumer_app"
     refute output =~ "ALIGNMENT"
   end
 

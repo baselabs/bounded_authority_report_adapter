@@ -14,8 +14,13 @@ fails. Never verify an input then execute a differently cast map. Exact-byte con
 identity belongs to [content assertions](content-assertions.md).
 
 The target URI is an already canonical configured endpoint, never a client-supplied Host
-header. Choose the [suite](key-custody.md#signature-suites) and accepted profile at boot.
+header. Choose the contract-major and accepted profile at boot. Use `sign_report/3` in the root
+module for major 1, in `BoundedAuthorityReportAdapter.V2` for major 2, offline and delegated
+grants, and in `BoundedAuthorityReportAdapter.V3` for [ES256](key-custody.md#signature-suites).
 A fresh proof cannot authorize a wider operation than the issuer's grant.
+
+To sign something other than an HTTP request, see
+[files, queries and responses](../../how-to/files-queries-and-responses.md).
 
 ## Execution identity
 

@@ -5,3 +5,6 @@ anchors-and-rotation.livemd
 content-assertions.livemd
 local-loopback.livemd
 production-preflight.livemd
+offline-delegation-and-budgets.livemd
+files-queries-and-responses.livemd
+agent-client-protocol.livemd

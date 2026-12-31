@@ -1,14 +1,13 @@
 defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
   @moduledoc """
-  RA11: the BA-attested role gate on `sign_grant/3` (ADR-0008; BAP 0.6.0's
-  `bap-role-attestation/1`). When the caller supplies `:role_attestation`, the gate calls
+  The role-attestation gate on `sign_grant/3` (`bap-role-attestation/1`). When the caller supplies `:role_attestation`, the gate calls
   `BoundedAuthorityProtocol.RoleAttestation.V1.verify_attestation/2` against the
-  caller-trusted BA attestor, binds the expected subject to the handle's ATOMIC
+  caller-trusted attestor, binds the expected subject to the handle's ATOMIC
   `key_snapshot/1` snapshot (never caller input: the lying-handle defeat), and requires
-  the BA-attested role to be `"issuer"`. The gate fires BEFORE `sign/3`; a holder-role,
+  the attested role to be `"issuer"`. The gate fires BEFORE `sign/3`; a holder-role,
   foreign-subject, wrong-trust-root, or window-expired attestation never signs.
 
-  Every rejection leg is a tripwire: without the gate, `sign_grant/3` ignores the option and
+  Every rejection case is effective: without the gate, `sign_grant/3` ignores the option and
   signs, so each `{:error, :invalid_role_attestation}` assertion (and each
   `sign_call_count == 0`) goes RED. The happy path proves no over-rejection; the
   absent-option legs pin the unchanged declaration-only behavior.
@@ -38,7 +37,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
   defp grant_input do
     %{
       issuer: @issuer,
-      grant_id: "urn:example:grant:ra11-test",
+      grant_id: "urn:example:grant:role-test",
       audiences: [@audience],
       issued_at: @now - 100,
       not_before: @now - 100,
@@ -56,7 +55,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
   defp mint_attestation(attestor_pair, subject_kid, subject_pub, role, opts \\ []) do
     attestation = %RoleAttestationV1.RoleAttestation{
       attestor_key_id: Keyword.get(opts, :attestor_kid, @attestor_kid),
-      jti: Keyword.get(opts, :jti, "urn:example:attestation:ra11"),
+      jti: Keyword.get(opts, :jti, "urn:example:attestation:role-test"),
       key_id: subject_kid,
       public_key: subject_pub,
       role: role,
@@ -122,8 +121,8 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
       assert GrantIssuerCountingHandle.sign_call_count() == 0
     end
 
-    # Cross-vendor review B1: the keyword-list opts idiom must not silently drop the gate
-    # (the normalizer's %{} default did exactly that: a holder-role attestation SIGNED).
+    # The keyword-list options form must not silently drop the gate
+    # (a holder-role attestation would sign).
     test "the keyword-list opts idiom runs the gate, not around it" do
       {compact, attestor_pub} = issuer_attestation("holder")
       handle = counting_issuer_handle()
@@ -153,9 +152,9 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
       assert GrantIssuerCountingHandle.sign_call_count() == 0
     end
 
-    # Nit coverage: the C1 declaration gate still fires FIRST for a holder handle even
+    # The declared purpose is checked first for a holder handle even
     # with a perfectly valid issuer attestation for its own key.
-    test "a holder handle with a valid issuer attestation -> C1 fires first (:invalid_key_handle)" do
+    test "a holder handle with a valid issuer attestation is refused by purpose first" do
       {pub, _} = TestKeys.issuer_keypair()
       attestation_for = mint_attestation(@attestor_pair, "holder-test", pub, "issuer")
       holder_handle = {GrantHolderCountingHandle, TestKeys.holder_keypair()}
@@ -339,7 +338,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
     end
   end
 
-  describe "absent option: the declaration-only C1 gate is unchanged" do
+  describe "absent option: the declared-purpose gate still applies" do
     test "sign_grant without :role_attestation still signs (zero regression)" do
       assert {:ok, %{grant: compact}} =
                BoundedAuthorityReportAdapter.sign_grant(grant_input(), issuer_handle(), %{})

@@ -1,4 +1,5 @@
 %{
+  "agent_blueprint_protocol": {:hex, :agent_blueprint_protocol, "1.1.0", "e5d379b9684d63f534bc1e5cfd7cadf0a1ea706695708229a5c0915d72245173", [:mix], [], "hexpm", "5f1c7c0d8681c334ac491e4c4719c1e8c20c5e05bf97e8bdf7abacae68ef3ed5"},
   "bounded_authority_protocol": {:hex, :bounded_authority_protocol, "2.0.0", "a1081bd79b939e33d5b6c912445980acbb58d08f7a5d534dd7e172bfc6571c8c", [:mix], [], "hexpm", "210ca295215751cef14fafbe1001bfe373f8e2ccdec8cb903a352a3ebee49779"},
   "bunt": {:hex, :bunt, "1.0.0", "081c2c665f086849e6d57900292b3a161727ab40431219529f13c4ddcf3e7a44", [:mix], [], "hexpm", "dc5f86aa08a5f6fa6b8096f0735c4e76d54ae5c9fa2c143e5a1fc7c1cd9bb6b5"},
   "credo": {:hex, :credo, "1.7.19", "cc52129665fc7c15143d47838fda0f9cd6dac9ceced7bf4da6f85fcbfe64b12a", [:mix], [{:bunt, "~> 0.2.1 or ~> 1.0", [hex: :bunt, repo: "hexpm", optional: false]}, {:file_system, "~> 0.2 or ~> 1.0", [hex: :file_system, repo: "hexpm", optional: false]}, {:jason, "~> 1.0", [hex: :jason, repo: "hexpm", optional: false]}], "hexpm", "2d8bc95d5a7bb99dd2613621d4f08c6a3575c3fd4b62e6a2b48a100352a557b8"},

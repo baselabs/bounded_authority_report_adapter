@@ -1,19 +1,17 @@
 defmodule BoundedAuthorityReportAdapter.V3SignTest do
   @moduledoc """
-  The contract-major-3 signing suite: ADR-0021's failure-modes-and-proofs
-  matrix, RED-first against the unimplemented surface.
+  The contract-major-3 signing suite:
 
-  Legs (each names the ADR decision it proves):
-    * round-trips for all four objects through BAP's v3 façade (D1, D6);
-    * the cross-type matrix: every operation × both directions (D2);
-    * point validation incl. the grant path and `next_public_key` (D2);
-    * scalar ordering and boundaries: range check BEFORE normalization (D4);
-    * high-S normalization + low-S pass-through (D4);
-    * DER rejection (D3);
-    * wrong-key rotation race + right-width wrong-suite (D5);
-    * differential agreement with BAP's documented `V3.check_envelope/2` (D5);
-    * cross-major byte-distinctness and mixed-major fail-fast (D8);
-    * the C1 role gate under the v3 surface (D1).
+    * round-trips for all four objects through BAP's `V3` facade;
+    * the cross-type matrix: every operation in both directions;
+    * point validation, including the grant path and `next_public_key`;
+    * scalar ordering and boundaries: the range check runs before normalization;
+    * high-S normalization and low-S pass-through;
+    * DER rejection;
+    * a wrong-key rotation race, and a key of the right width for the wrong suite;
+    * agreement with BAP's documented `V3.check_envelope/2`;
+    * cross-major byte distinctness and refusal of mixed majors;
+    * the purpose gate.
   """
 
   use ExUnit.Case, async: true
@@ -173,7 +171,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
   # ------------------------------------------------------------- round-trips
 
   describe "round-trips through the dependency's v3 façade" do
-    test "V3.sign_report/3 → V3.check_envelope/2 green (EC holder, v3 grant)" do
+    test "V3.check_envelope/2 accepts V3.sign_report/3 output (EC holder, v3 grant)" do
       {pub, priv} = ec_holder()
       {grant_compact, issuer_pub} = TestKeys.ec_issuer_signed_grant_compact(ec_thumb(pub))
 
@@ -210,7 +208,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
                )
     end
 
-    test "V3.sign_grant/3 → V3.verify_grant/3 green" do
+    test "V3.verify_grant/3 accepts V3.sign_grant/3 output" do
       {pub, priv} = ec_holder()
 
       assert {:ok, %{grant: grant}} =
@@ -234,7 +232,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
                )
     end
 
-    test "V3.sign_anchor/3 → V3.verify_historical_anchor/3 green" do
+    test "V3.verify_historical_anchor/3 accepts V3.sign_anchor/3 output" do
       {pub, priv} = ec_holder()
 
       assert {:ok, %{anchor: anchor}} =
@@ -261,7 +259,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
                )
     end
 
-    test "V3.sign_key_transition/3 → V3.verify_key_transition/4 green" do
+    test "V3.verify_key_transition/4 accepts V3.sign_key_transition/3 output" do
       {pub, priv} = ec_holder()
       {next_pub, _} = TestKeys.ec_keypair(<<8::256>>)
 
@@ -293,7 +291,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
 
   # ----------------------------------------------------- cross-type matrix
 
-  describe "the cross-type matrix covers every operation in both directions (D2)" do
+  describe "the cross-type matrix covers every operation in both directions" do
     setup do
       {pub, priv} = ec_holder()
       ec_pair = %{pub: pub, priv: priv}
@@ -396,12 +394,9 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
                BoundedAuthorityReportAdapter.sign_key_transition(ctx.ed_transition, ec, %{})
     end
 
-    test "the v3 grant C1 gate still gates with a wrong-width issuer snapshot", ctx do
-      # The width literal and the :issuer role share a clause head in the
-      # resolver (adversarial finding 5): a {:issuer, kid, 32-byte-key}
-      # snapshot must be rejected, proving C1 did not weaken when the clause
-      # widened. And the mirror: a v1 {:issuer, kid, 65-byte-key} snapshot is
-      # rejected by the v1 grant path.
+    test "V3.sign_grant/3 refuses a wrong-width issuer key", ctx do
+      # A 32-byte issuer key is refused here, and a 65-byte issuer key is refused by the
+      # major-1 grant path.
       {ed_pub, ed_priv} = TestKeys.holder_keypair()
       {ec_pub, ec_priv} = ec_holder()
 
@@ -487,7 +482,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
 
   # ------------------------------------------------------- point validation
 
-  describe "point validation at the resolvers (D2)" do
+  describe "point validation at the resolvers" do
     setup do
       {pub, priv} = ec_holder()
       {grant_compact, _} = TestKeys.ec_issuer_signed_grant_compact(ec_thumb(pub))
@@ -499,10 +494,8 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
       }
     end
 
-    # Review repair (B2 round): the malformed-point handles now carry the
-    # issuer-role snapshot / atomic key identity, so the rejection provably
-    # comes from POINT VALIDATION, with the required purpose present
-    # rejecting first.
+    # The malformed-point handles carry the required purpose, so the refusal comes from
+    # point validation.
     test "an off-curve 65-byte key is :invalid_key_handle on report, grant, AND anchor", ctx do
       assert {:error, :invalid_key_handle} =
                BoundedAuthorityReportAdapter.V3.sign_report(
@@ -693,7 +686,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
 
   # -------------------------------------------------------- wrong-key guard
 
-  describe "the wrong-key verify guard under ES256 (D5)" do
+  describe "the wrong-key verify guard under ES256" do
     setup do
       {pub, priv} = ec_holder()
       {grant_compact, _} = TestKeys.ec_issuer_signed_grant_compact(ec_thumb(pub))
@@ -734,8 +727,8 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
   # BAP's ES256 verifier module is @moduledoc false, so the differential goes through the
   # documented V3.check_envelope/2: the proof compact is the JWS signing input (the captured
   # message) plus the base64url signature, and every other envelope input is held fixed, so
-  # the verdict turns on the signature alone (ADR-0021 amendment, October 14, 2026).
-  describe "differential agreement with BAP's V3.check_envelope/2 (D5)" do
+  # the verdict turns on the signature alone.
+  describe "differential agreement with BAP's V3.check_envelope/2" do
     test "valid low-S signatures and single-bit mutations agree on every sample" do
       for seed <- 1..25 do
         {pub, priv} = TestKeys.ec_keypair(<<seed::256>>)
@@ -765,7 +758,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
         low_s = CapturingECKeyHandle.captured_signature()
 
         # The adapter's verdict: a handle returning exactly `low_s` (same
-        # report + opts → same signing input) signs green.
+        # report and options, so the same signing input) succeeds.
         assert {:ok, %{proof: proof}} =
                  BoundedAuthorityReportAdapter.V3.sign_report(
                    report,
@@ -824,7 +817,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
 
   # --------------------------------------------- cross-major + mixed-major
 
-  describe "cross-major byte-distinctness and mixed-major fail-fast (D8)" do
+  describe "cross-major byte-distinctness and mixed-major fail-fast" do
     setup do
       {pub, priv} = ec_holder()
       {grant_compact, issuer_pub} = TestKeys.ec_issuer_signed_grant_compact(ec_thumb(pub))
@@ -937,9 +930,9 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
     end
   end
 
-  # --------------------------------------------- review-repair regressions
+  # --------------------------------------------- malformed lists and majors
 
-  describe "cross-vendor review repairs (B2 round)" do
+  describe "malformed lists and mixed majors" do
     test "an improper-list audiences value is :invalid_grant on BOTH grant paths, no raise" do
       {pub, priv} = ec_holder()
 
@@ -967,7 +960,7 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
 
     test "a v2 grant fails both report gates as :invalid_report (the payload names the major)" do
       # v1 and v2 grants share the EdDSA header, so a header-only gate cannot
-      # separate them: the payload's v claim does (review finding 2). The
+      # separate them: the payload's v claim does. The
       # fixture grant is GENUINELY valid first: proven green through the V2
       # facade: so the gate's rejection is a major rejection, not a
       # malformed-input rejection.
@@ -1016,9 +1009,9 @@ defmodule BoundedAuthorityReportAdapter.V3SignTest do
     end
   end
 
-  # ----------------------------------------------------------- the C1 gate
+  # ----------------------------------------------------------- the purpose gate
 
-  describe "the C1 role gate under the v3 surface (D1)" do
+  describe "the purpose gate" do
     test "a :holder P-256 handle is rejected by V3.sign_grant/3 before sign/3" do
       {pub, priv} = ec_holder()
 

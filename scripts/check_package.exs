@@ -1,5 +1,5 @@
 # Package boundary check: proves the SHIPPED Hex artifact works, not the source
-# tree (adapted from the BAP sibling's scripts/check_package.exs, read first-hand).
+# tree.
 #
 # 1. `mix hex.build` the exact archive a consumer downloads.
 # 2. Unpack it (two tar layers, via :erl_tar: Hex.Tar is not loadable in a
@@ -11,7 +11,7 @@
 # 6. Compile a minimal consumer against the UNPACKED package (path dep) and run
 #    a sign_report -> check_envelope smoke (positive + tampered negative)
 #    the consumer implements its own key handle, because the package ships
-#    none (design C5).
+#    none.
 #
 # Everything runs under a mktemp scratch root, removed in after: re-runnable
 # clean, no tree residue.
@@ -277,8 +277,8 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
     )
   end
 
-  # The consumer implements its OWN key handle (the package ships none: design
-  # C5): a seeded Ed25519 pair behind the full behaviour contract. The smoke is
+  # The consumer implements its OWN key handle (the package ships
+  # none): a seeded Ed25519 pair behind the full behaviour contract. The smoke is
   # the conformance round-trip's adapter-coherent bar mirrored against the
   # UNPACKED artifact: sign_report through the handle, verify the envelope via
   # the protocol's own verifier, and a tampered-request negative so a green can
@@ -419,7 +419,7 @@ defmodule BoundedAuthorityReportAdapter.PackageCheck do
     unless MapSet.member?(@runtime_dep_allowlist, name) do
       fail!(
         "unexpected runtime dependency #{inspect(name)}. The shipped artifact's " <>
-          "dependency set is a deliberate, reviewed surface; extend " <>
+          "dependency set is deliberate; extend " <>
           "@runtime_dep_allowlist in the same commit that adds the dep"
       )
     end

@@ -7,12 +7,12 @@ defmodule BoundedAuthorityReportAdapter.DependencyDirectionTest do
   alias Mix.Dep.Lock
 
   @protocol :bounded_authority_protocol
-  @release "~> 2.0"
-  @direct ~w(bounded_authority_protocol telemetry igniter credo dialyxir ex_doc earmark_parser mix_audit sbom)a
+  @release "~> 2.1"
+  @direct ~w(agent_blueprint_protocol bounded_authority_protocol telemetry igniter credo dialyxir ex_doc earmark_parser mix_audit sbom)a
 
   # Dependency additions, including transitive additions, update the locked app boundary.
   @locked ~w(
-    bounded_authority_protocol bunt credo dialyxir earmark_parser erlex ex_ast
+    agent_blueprint_protocol bounded_authority_protocol bunt credo dialyxir earmark_parser erlex ex_ast
     ex_doc file_system finch glob_ex hex_core hpax igniter
     jason makeup makeup_elixir makeup_erlang mime mint mix_audit
     nimble_options nimble_parsec nimble_pool optimus owl protobuf purl
@@ -24,11 +24,11 @@ defmodule BoundedAuthorityReportAdapter.DependencyDirectionTest do
   @authority_family ~r/\bBounded[A-Z][A-Za-z0-9_]*\b/
   @public_namespaces ~w(BoundedAuthorityProtocol BoundedAuthorityReportAdapter)
 
-  test "the protocol requirement starts at 2.0 and stays within major 2" do
+  test "the protocol requirement starts at 2.1 and stays within major 2" do
     assert List.keyfind(Mix.Project.config()[:deps], @protocol, 0) == {@protocol, @release}
     assert release_range?(@release)
 
-    for mutated <- ["~> 1.5", "~> 2.0.0", "== 2.0.0", ">= 2.0.0"] do
+    for mutated <- ["~> 2.0", "~> 2.1.0", "== 2.1.0", ">= 2.1.0"] do
       refute release_range?(mutated)
     end
   end
@@ -74,8 +74,8 @@ defmodule BoundedAuthorityReportAdapter.DependencyDirectionTest do
   end
 
   defp release_range?(requirement) do
-    Version.match?("2.0.0", requirement) and Version.match?("2.1.0", requirement) and
-      not Version.match?("1.999.999", requirement) and not Version.match?("3.0.0", requirement)
+    Version.match?("2.1.0", requirement) and Version.match?("2.2.0", requirement) and
+      not Version.match?("2.0.999", requirement) and not Version.match?("3.0.0", requirement)
   end
 
   defp direct_dependencies?(apps), do: Enum.sort(apps) == Enum.sort(@direct)

@@ -1,0 +1,484 @@
+<!-- livebook:{"persist_outputs":true} -->
+
+# Offline use, delegation and budgets
+
+Use this notebook to sign a grant for offline use, pass part of it to another holder and sign
+spending limits. Each step also checks the result and shows a refusal.
+
+Open this file in [Livebook](https://livebook.dev) and choose **Run all**. Check
+[Compatibility](../../topics/reference/compatibility.md) and allow access to Hex.
+
+```elixir
+Mix.install([{:bounded_authority_report_adapter, "== 2.1.0"}])
+
+"2.1.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
+:installed
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:installed
+```
+
+## Local key custody
+
+This is an actual OTP process holding freshly generated demonstration keys. Handles carry public metadata and opaque process/key references; private bytes never enter an adapter call. It demonstrates callbacks and conversion, not a remote HSM’s security or availability. Every key is discarded when the process stops.
+
+```elixir
+defmodule Demo.Custody do
+  use GenServer
+
+  alias BoundedAuthorityReportAdapter.Custody
+
+  def start_link, do: GenServer.start_link(__MODULE__, %{})
+  def new(pid, suite, key_id, purposes), do: GenServer.call(pid, {:new, suite, key_id, purposes})
+
+  def snapshot(%{custody: pid, reference: reference}),
+    do: GenServer.call(pid, {:snapshot, reference}, 5_000)
+
+  def sign({pid, reference}, purpose, message),
+    do: GenServer.call(pid, {:sign, reference, purpose, message}, 5_000)
+
+  @impl true
+  def init(keys), do: {:ok, keys}
+
+  @impl true
+  def handle_call({:new, suite, key_id, purposes}, _from, keys) do
+    {public, private} =
+      case suite do
+        :ed25519 -> :crypto.generate_key(:eddsa, :ed25519)
+        :p256 -> :crypto.generate_key(:ecdh, :prime256v1)
+      end
+
+    reference = make_ref()
+    key = %{custody: self(), reference: reference, key_id: key_id, public: public}
+    {:reply, key, Map.put(keys, reference, {suite, key_id, public, purposes, private})}
+  end
+
+  def handle_call({:snapshot, reference}, _from, keys) do
+    result =
+      case Map.fetch(keys, reference) do
+        {:ok, {_suite, key_id, public, purposes, _private}} ->
+          {:ok, {key_id, public, purposes, {self(), reference}}}
+
+        :error ->
+          {:error, :unknown_version}
+      end
+
+    {:reply, result, keys}
+  end
+
+  def handle_call({:sign, reference, purpose, message}, _from, keys) do
+    result =
+      with {:ok, {suite, _key_id, _public, allowed, private}} <- Map.fetch(keys, reference),
+           true <- purpose in allowed,
+           {:ok, ^purpose} <- Custody.purpose(message) do
+        {:ok, sign_bytes(suite, message, private)}
+      else
+        _ -> {:error, :purpose_mismatch}
+      end
+
+    {:reply, result, keys}
+  end
+
+  defp sign_bytes(:ed25519, message, private),
+    do: :crypto.sign(:eddsa, :none, message, [private, :ed25519])
+
+  defp sign_bytes(:p256, message, private),
+    do: :crypto.sign(:ecdsa, :sha256, message, [private, :prime256v1])
+end
+
+defmodule Demo.Ed25519Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference), do: Demo.Custody.sign(reference, purpose, message)
+end
+
+defmodule Demo.P256Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @n 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference) do
+    with {:ok, der} <- Demo.Custody.sign(reference, purpose, message),
+         {:ok, <<r::unsigned-big-256, s::unsigned-big-256>>} <-
+           BoundedAuthorityProtocol.Es256.der_to_raw(der) do
+      # Exercise the adapter's normalization with a valid high-S signature.
+      high_s = if s > div(@n, 2), do: s, else: @n - s
+      {:ok, <<r::unsigned-big-256, high_s::unsigned-big-256>>}
+    end
+  end
+end
+
+{:ok, custody} = Demo.Custody.start_link()
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+```elixir
+alias BoundedAuthorityProtocol.{BudgetAssertion, Delegation, OfflineGrant, V1, V2}
+alias BoundedAuthorityProtocol.BudgetWindow.V1, as: BudgetWindow
+alias BoundedAuthorityProtocol.ContentAssertion.V1, as: ContentAssertion
+alias BoundedAuthorityReportAdapter, as: Adapter
+
+[BudgetAssertion, BudgetWindow, ContentAssertion, Delegation, OfflineGrant, V1, V2, Adapter]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  BoundedAuthorityProtocol.BudgetAssertion,
+  BoundedAuthorityProtocol.BudgetWindow.V1,
+  BoundedAuthorityProtocol.ContentAssertion.V1,
+  BoundedAuthorityProtocol.Delegation,
+  BoundedAuthorityProtocol.OfflineGrant,
+  BoundedAuthorityProtocol.V1,
+  BoundedAuthorityProtocol.V2,
+  BoundedAuthorityReportAdapter
+]
+```
+
+## The keys
+
+The issuer's key signs offline grants and budgets. A second issuer key signs the list of withdrawn
+grants. The tablet can pass on a part of its grant. The scanner can only sign requests.
+
+```elixir
+now = System.system_time(:second)
+
+handle = fn key_id, purposes ->
+  {Demo.Ed25519Handle, Demo.Custody.new(custody, :ed25519, key_id, purposes)}
+end
+
+public_key = fn {_module, key} -> key.public end
+
+historical = fn {_module, key} ->
+  %V1.HistoricalPublicKey{
+    key_id: key.key_id,
+    public_key: key.public,
+    valid_from: now - 3_600,
+    valid_before: now + 86_400
+  }
+end
+
+issuer = handle.("issuer-key-1", [:offline_grant, :budget_assertion, :budget_window])
+withdrawals = handle.("issuer-withdrawal-key-1", [:content_assertion])
+tablet = handle.("tablet-key-1", [:holder_proof, :delegated_grant])
+scanner = handle.("scanner-key-1", [:holder_proof])
+
+{:ok, tablet_thumbprint} = Adapter.public_key_thumbprint(public_key.(tablet))
+{:ok, scanner_thumbprint} = Adapter.public_key_thumbprint(public_key.(scanner))
+{byte_size(tablet_thumbprint), tablet_thumbprint == scanner_thumbprint}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{32, false}
+```
+
+## Sign an offline grant
+
+A parts depot lets a field tablet order parts while it has no connection. The issuer allows three
+orders of at most 50.00 USD each, during the next eight hours.
+
+```elixir
+limits = %OfflineGrant.Limits{
+  count: 3,
+  value: 5_000,
+  currency: "USD",
+  window_end: now + 28_800,
+  freshness: 3_600
+}
+
+grant_fields = %{
+  issuer: "https://issuer.example",
+  grant_id: "urn:example:grant:tablet",
+  audiences: ["https://parts.example"],
+  issued_at: now,
+  not_before: now,
+  expires_at: now + 86_400,
+  holder_thumbprint: tablet_thumbprint,
+  operations: [%V2.Operation{name: "order_part", selectors: [:all]}]
+}
+
+{:ok, %{grant: tablet_grant}} =
+  Adapter.sign_offline_grant(Map.put(grant_fields, :limits, limits), issuer)
+
+{:ok, decoded} = OfflineGrant.decode_grant(tablet_grant, %{})
+
+{
+  decoded.limits.count,
+  V2.decode_grant(tablet_grant, %{}),
+  Adapter.sign_offline_grant(Map.put(grant_fields, :limits, limits), tablet)
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{3, {:error, :invalid}, {:error, :invalid_key_handle}}
+```
+
+An ordinary contract-major-2 reader refuses the grant. The tablet's key cannot sign one, because its
+version does not allow the `:offline_grant` purpose.
+
+## Pass part of the grant to the scanner
+
+The tablet lets the scanner make two of the three orders, at most 20.00 USD each. The issuer signs a
+list of withdrawn grants, which is empty here. The receiver needs both.
+
+```elixir
+link =
+  Map.merge(grant_fields, %{
+    parent_compact: tablet_grant,
+    grant_id: "urn:example:grant:scanner",
+    expires_at: now + 3_600,
+    holder_thumbprint: scanner_thumbprint,
+    depth: 0,
+    offline: %{limits | count: 2, value: 2_000, window_end: now + 3_600}
+  })
+
+{:ok, %{grant: scanner_grant}} = Adapter.sign_delegated_grant(link, tablet)
+
+root_digest = :crypto.hash(:sha256, tablet_grant)
+{:ok, withdrawal_content} = Delegation.withdrawal_content(root_digest, [], %{})
+{:ok, content_digest} = ContentAssertion.content_digest(withdrawal_content, %{})
+format = "io.bounded-authority/withdrawal-list"
+
+{:ok, %{content_assertion: withdrawal_assertion}} =
+  Adapter.sign_content_assertion(
+    %{
+      jti: "urn:example:withdrawal:1",
+      iss: "https://issuer.example",
+      aud: "https://parts.example",
+      sub: Base.url_encode64(root_digest, padding: false),
+      profile: format,
+      profile_digest: :crypto.hash(:sha256, format),
+      content_digest: content_digest,
+      gen: 1,
+      prev: <<0::256>>,
+      iat: now,
+      nbf: now,
+      exp: now + 7_200
+    },
+    withdrawals
+  )
+
+chain = %Delegation.Chain{
+  grants: [tablet_grant, scanner_grant],
+  withdrawal_assertion: withdrawal_assertion,
+  withdrawal_content: withdrawal_content
+}
+
+expected_chain = %Delegation.Expected{
+  root_keys: [historical.(issuer), historical.(withdrawals)],
+  issuer: "https://issuer.example",
+  audience: "https://parts.example",
+  max_depth: 2,
+  max_withdrawal_age: 86_400,
+  evaluation_time: now + 60,
+  clock_skew: 0,
+  bounds: %{}
+}
+
+{:ok, chain_facts} = Delegation.check_chain(chain, expected_chain)
+
+{:ok, %{grant: wide_grant}} =
+  Adapter.sign_delegated_grant(%{link | offline: %{limits | count: 9}}, tablet)
+
+{
+  Enum.map(chain_facts.offline_path, &{&1.count, &1.value}),
+  Delegation.check_chain(%{chain | grants: [tablet_grant, wide_grant]}, expected_chain)
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{[{3, 5000}, {2, 2000}], {:error, :invalid}}
+```
+
+The adapter signs a link without comparing it with its parent. The receiver's check refuses the link
+that allows nine orders.
+
+## Sign a request as the scanner
+
+```elixir
+arguments = {:object, [{"amount", {:integer, 1_900}}, {"part", {:string, "valve-7"}}]}
+
+order = %{
+  grant_compact: scanner_grant,
+  operation: "order_part",
+  method: "POST",
+  target_uri: "https://parts.example/orders",
+  invocation_id: "123e4567-e89b-42d3-a456-426614174000",
+  cast_arguments: arguments,
+  nonce: nil
+}
+
+{:ok, %{proof: proof}} = Adapter.V2.sign_report(order, scanner, %{issued_at: now + 60})
+
+expected_leaf = %Delegation.ExpectedLeaf{
+  method: "POST",
+  target_uri: "https://parts.example/orders",
+  invocation_id: order.invocation_id,
+  operation: "order_part",
+  cast_arguments: arguments,
+  proof_max_age: 60,
+  nonce: :not_required
+}
+
+{:ok, facts} = Delegation.check_envelope(chain, proof, expected_chain, expected_leaf)
+other_part = {:object, [{"amount", {:integer, 1_900}}, {"part", {:string, "valve-8"}}]}
+
+{
+  facts.envelope.operation,
+  facts.chain.authorization,
+  Delegation.check_envelope(chain, proof, expected_chain, %{
+    expected_leaf
+    | cast_arguments: other_part
+  }),
+  Adapter.V2.sign_report(order, tablet, %{issued_at: now + 60})
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{"order_part", :not_evaluated, {:error, :invalid}, {:error, :holder_key_mismatch}}
+```
+
+The facts do not authorize the order. The host compares the amount with each value limit and reserves
+one use at every entry of `offline_path`, in one durable transaction.
+
+## Sign budgets
+
+A budget assertion states the ceiling and the total spent. A budget window allots an amount to one
+service and does not state the total.
+
+```elixir
+{:ok, %{budget_assertion: budget}} =
+  Adapter.sign_budget_assertion(
+    %{
+      jti: "urn:example:budget:4",
+      iss: "https://issuer.example",
+      aud: "https://parts.example",
+      grant_digest: root_digest,
+      currency: "USD",
+      cap: 15_000,
+      spent: 14_200,
+      seq: 4,
+      window_start: now,
+      window_end: now + 3_600,
+      iat: now
+    },
+    issuer
+  )
+
+expected_budget = %BudgetAssertion.Expected{
+  root_keys: [historical.(issuer)],
+  issuer: "https://issuer.example",
+  audience: "https://parts.example",
+  min_seq: 4,
+  now: now + 60,
+  bounds: %{}
+}
+
+{:ok, budget_facts} = BudgetAssertion.verify(budget, tablet_grant, expected_budget)
+
+{
+  BudgetAssertion.headroom(budget, budget_facts, 500),
+  BudgetAssertion.headroom(budget, budget_facts, 1_900),
+  BudgetAssertion.verify(budget, tablet_grant, %{expected_budget | min_seq: 5})
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{{:ok, 300}, {:error, :exceeded}, {:error, :invalid}}
+```
+
+```elixir
+{:ok, window_digest} = BudgetWindow.grant_digest(tablet_grant, %{})
+
+{:ok, %{budget_window: window}} =
+  Adapter.sign_budget_window(
+    %{
+      jti: "urn:example:budget-window:1",
+      iss: "https://issuer.example",
+      aud: "https://parts.example",
+      budget: "urn:example:budget:field-parts",
+      unit: "USD",
+      grant_digest: window_digest,
+      allot: 2_500,
+      seq: 1,
+      window_start: now,
+      window_end: now + 3_600,
+      iat: now,
+      nbf: now,
+      exp: now + 600
+    },
+    issuer
+  )
+
+expected_window = %BudgetWindow.ExpectedBudgetWindow{
+  attestor: historical.(issuer),
+  issuer: "https://issuer.example",
+  audience: "https://parts.example",
+  budget: "urn:example:budget:field-parts",
+  unit: "USD",
+  grant_digest: window_digest,
+  min_seq: 0,
+  max_age: 300,
+  now: now + 60,
+  bounds: %{}
+}
+
+{:ok, window_facts} = BudgetWindow.verify_attestation(window, expected_window)
+
+{
+  BudgetWindow.allotment_headroom(window_facts, 1_900),
+  BudgetWindow.verify_attestation(window, %{expected_window | unit: "EUR"})
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{{:ok, 600}, {:error, :invalid}}
+```
+
+## Clean up
+
+```elixir
+:ok = GenServer.stop(custody)
+false = Process.alive?(custody)
+:clean
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:clean
+```
+
+Continue with [the how-to guide](../../how-to/offline-delegation-and-budgets.md),
+[grants and roles](../../topics/concepts/grants-and-roles.md) and
+[key custody](../../topics/concepts/key-custody.md).

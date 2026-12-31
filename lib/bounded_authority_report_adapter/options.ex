@@ -43,7 +43,7 @@ defmodule BoundedAuthorityReportAdapter.Options do
     record_bytes: :integer
   }
 
-  # The options each kind of entry point accepts, on both suite surfaces. V3.sign_grant/3
+  # The options each kind of entry point accepts, on every signing module. V3.sign_grant/3
   # accepts :role_attestation here only to refuse it with its own closed error.
   @schemas %{
     report: %{bounds: :bounds, issued_at: :integer, proof_id: :binary},
@@ -51,6 +51,11 @@ defmodule BoundedAuthorityReportAdapter.Options do
     grant: %{bounds: :bounds, role_attestation: :role_attestation},
     key_transition: %{bounds: :bounds},
     content_assertion: %{bounds: :bounds},
+    delegated_grant: %{bounds: :bounds},
+    signed_response: %{bounds: :bounds},
+    budget: %{bounds: :bounds, role_attestation: :role_attestation},
+    timed: %{bounds: :bounds, issued_at: :integer},
+    terminal_receipt: %{issued_at: :integer},
     action_approval: %{
       bounds: :approval_bounds,
       record_bounds: :record_bounds,
@@ -61,14 +66,7 @@ defmodule BoundedAuthorityReportAdapter.Options do
   @role_attestation_keys [:compact, :attestor, :now]
 
   @doc false
-  @spec schema(
-          :report
-          | :anchor
-          | :grant
-          | :key_transition
-          | :content_assertion
-          | :action_approval
-        ) :: schema()
+  @spec schema(atom()) :: schema()
   def schema(object), do: Map.fetch!(@schemas, object)
 
   @spec normalize(term(), schema()) :: {:ok, map()} | {:error, atom()}

@@ -21,7 +21,7 @@ defmodule BoundedAuthorityReportAdapter.SbomGenerationTest do
     directory =
       Path.join(
         System.tmp_dir!(),
-        "bara-sbom-#{System.pid()}-#{System.unique_integer([:positive])}"
+        "adapter-sbom-#{System.pid()}-#{System.unique_integer([:positive])}"
       )
 
     File.mkdir_p!(directory)

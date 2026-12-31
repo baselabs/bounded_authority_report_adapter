@@ -2,11 +2,15 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
   use ExUnit.Case, async: true
 
   alias BoundedAuthorityProtocol.ActionApproval.V1, as: Approval
+  alias BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact
+  alias BoundedAuthorityProtocol.BudgetWindow
   alias BoundedAuthorityProtocol.ContentAssertion
   alias BoundedAuthorityProtocol.V1
+  alias BoundedAuthorityProtocol.V2, as: ProtocolV2
   alias BoundedAuthorityProtocol.V3, as: ProtocolV3
   alias BoundedAuthorityReportAdapter, as: Adapter
   alias BoundedAuthorityReportAdapter.Custody
+  alias BoundedAuthorityReportAdapter.V2
   alias BoundedAuthorityReportAdapter.V3
   alias BoundedAuthorityReportAdapter.VersionedCustodian
 
@@ -19,7 +23,18 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
     sign_grant: :grant,
     sign_key_transition: :key_transition,
     sign_content_assertion: :content_assertion,
-    sign_action_approval: :action_approval
+    sign_action_approval: :action_approval,
+    sign_offline_grant: :offline_grant,
+    sign_delegated_grant: :delegated_grant,
+    sign_query_projection: :artifact_proof,
+    sign_detached_artifact: :artifact_proof,
+    sign_permission_answer: :permission_answer_proof,
+    sign_session_proof: :holder_proof,
+    sign_enforcement_acknowledgment: :enforcement_acknowledgment,
+    sign_signed_response: :signed_response,
+    sign_budget_window: :budget_window,
+    sign_budget_assertion: :budget_assertion,
+    sign_terminal_receipt: :federation_envelope
   }
 
   @output_fields %{
@@ -27,13 +42,19 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
     sign_anchor: :anchor,
     sign_key_transition: :key_transition,
     sign_content_assertion: :content_assertion,
-    sign_action_approval: :content_assertion
+    sign_action_approval: :content_assertion,
+    sign_offline_grant: :grant,
+    sign_delegated_grant: :grant,
+    sign_enforcement_acknowledgment: :enforcement_acknowledgment,
+    sign_signed_response: :signed_response,
+    sign_budget_window: :budget_window,
+    sign_budget_assertion: :budget_assertion
   }
 
   test "every shipped signer uses one version and rejects every other purpose before custody" do
     probes = probes()
     assert Enum.sort(Map.keys(probes)) == Enum.sort(shipped_signers())
-    assert length(shipped_signers()) == 13
+    assert length(shipped_signers()) == 28
 
     for {{_module, function} = entry, {call, key}} <- probes do
       purpose = Map.fetch!(@purpose, function)
@@ -79,13 +100,16 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
     end
   end
 
-  test "both suite aliases use the same purpose for each shared entry point" do
+  test "every major uses the same purpose for each shared entry point" do
     probes = probes()
+    majors = Enum.group_by(Map.keys(probes), &elem(&1, 1), &elem(&1, 0))
+    shared = Map.filter(majors, fn {_function, modules} -> length(modules) > 1 end)
+    assert Enum.sort(shared.sign_report) == Enum.sort([Adapter, V2, V3])
 
-    for function <- Map.keys(@purpose) -- [:sign_local_loopback_report] do
+    for {function, modules} <- shared do
       expected = Map.fetch!(@purpose, function)
 
-      for module <- [Adapter, V3] do
+      for module <- modules do
         {call, key} = Map.fetch!(probes, {module, function})
         store = VersionedCustodian.start(key, [expected])
 
@@ -98,6 +122,17 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
         end
       end
     end
+  end
+
+  defp returned_signing_material(:sign_terminal_receipt, %{signature: {:object, entries}}) do
+    {:string, encoded} = List.keyfind(entries, "signature", 0) |> elem(1)
+    {:ok, header} = entries |> List.keyfind("protected", 0) |> elem(1) |> V1.Jcs.encode(%{})
+
+    {:ok, payload} =
+      entries |> List.keyfind("signed_attributes", 0) |> elem(1) |> V1.Jcs.encode(%{})
+
+    message = Base.url_encode64(header, padding: false) <> "." <> payload
+    {message, Base.url_decode64!(encoded, padding: false)}
   end
 
   defp returned_signing_material(function, result) do
@@ -248,6 +283,48 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
     {:ok, %{grant: ec_grant}} =
       issue_grant(&V3.sign_grant/2, ec_issuer, grant_input(ec_holder, ProtocolV3.Operation))
 
+    {:ok, %{grant: range_grant}} =
+      issue_grant(&V2.sign_grant/2, issuer, grant_input(holder, ProtocolV2.Operation))
+
+    range_grant_in = grant_input(holder, ProtocolV2.Operation)
+
+    {:ok, artifact_digest} =
+      DetachedArtifact.artifact_digest("probe", %{})
+
+    artifact =
+      Map.merge(report(range_grant, "https://api.example/probe"), %{
+        artifact_digest: artifact_digest,
+        artifact_format: "probe"
+      })
+
+    permission = %{
+      grant_compact: range_grant,
+      proof_id: "urn:example:permission:probe",
+      invocation_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      request: %{operation: "probe", cast_arguments: {:object, []}, session_id: "session:probe"},
+      selected_option: "allow"
+    }
+
+    session = %{
+      grant_compact: range_grant,
+      invocation_id: permission.invocation_id,
+      target_uri: "https://api.example/probe",
+      working_directory: "/work",
+      roots: [%{"path" => "/work", "mode" => "read"}],
+      tool_servers: [],
+      bounds_digest: :crypto.hash(:sha256, "bounds"),
+      statement_digest: :crypto.hash(:sha256, "statement"),
+      nonce: "challenge"
+    }
+
+    acknowledgment = %{
+      bounds_digest: session.bounds_digest,
+      statement_digest: session.statement_digest,
+      invocation_id: permission.invocation_id,
+      session_id: "session:probe",
+      mechanisms: [%{"member" => "/publication", "mechanism" => "deny-all"}]
+    }
+
     grant_in = grant_input(holder, V1.Operation)
     ec_grant_in = grant_input(ec_holder, ProtocolV3.Operation)
 
@@ -267,6 +344,66 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
       nbf: @now,
       exp: @now + 3600
     }
+
+    response = %{
+      iss: "urn:example:responder",
+      aud: "urn:example:requester",
+      iat: @now,
+      status: 200,
+      request_digest: :crypto.hash(:sha256, "probe request"),
+      content: "probe body",
+      context_digest: :crypto.hash(:sha256, "probe context"),
+      provenance: ["probe"]
+    }
+
+    {:ok, grant_digest} = BudgetWindow.V1.grant_digest(grant, %{})
+
+    budget_window = %{
+      jti: "urn:example:budget-window:probe",
+      iss: "https://issuer.example",
+      aud: "urn:example:acceptor:probe",
+      budget: "urn:example:budget:probe",
+      unit: "USD",
+      grant_digest: grant_digest,
+      allot: 100,
+      seq: 1,
+      window_start: @now,
+      window_end: @now + 86_400,
+      iat: @now,
+      nbf: @now,
+      exp: @now + 3600
+    }
+
+    offline =
+      Map.put(range_grant_in, :limits, %BoundedAuthorityProtocol.OfflineGrant.Limits{
+        count: 10,
+        currency: "USD",
+        value: 100,
+        window_end: @now + 1800,
+        freshness: 60
+      })
+
+    budget_assertion = %{
+      jti: "urn:example:budget:probe",
+      iss: range_grant_in.issuer,
+      aud: hd(range_grant_in.audiences),
+      grant_digest: :crypto.hash(:sha256, range_grant),
+      currency: "USD",
+      cap: 100,
+      spent: 25,
+      seq: 1,
+      window_start: @now,
+      window_end: @now + 1800,
+      iat: @now
+    }
+
+    delegated =
+      Map.merge(range_grant_in, %{
+        parent_compact: range_grant,
+        grant_id: "urn:example:child:probe",
+        depth: 1,
+        offline: nil
+      })
 
     approval = %{
       record: %Approval.Record{
@@ -294,6 +431,71 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
         {fn handle -> V3.sign_action_approval(approval, handle, %{}) end, ec_holder},
       {V3, :sign_content_assertion} =>
         {fn handle -> V3.sign_content_assertion(assertion, handle, %{}) end, ec_holder},
+      {Adapter, :sign_permission_answer} =>
+        {fn handle -> Adapter.sign_permission_answer(permission, handle, %{issued_at: @now}) end,
+         holder},
+      {Adapter, :sign_session_proof} =>
+        {fn handle -> Adapter.sign_session_proof(session, handle, opts) end, holder},
+      {Adapter, :sign_enforcement_acknowledgment} =>
+        {fn handle ->
+           Adapter.sign_enforcement_acknowledgment(acknowledgment, handle, %{issued_at: @now})
+         end, holder},
+      {Adapter, :sign_offline_grant} =>
+        {fn handle -> Adapter.sign_offline_grant(offline, handle, %{}) end, issuer},
+      {Adapter, :sign_budget_assertion} =>
+        {fn handle -> Adapter.sign_budget_assertion(budget_assertion, handle, %{}) end, issuer},
+      {Adapter, :sign_delegated_grant} =>
+        {fn handle -> Adapter.sign_delegated_grant(delegated, handle, %{}) end, holder},
+      {Adapter, :sign_terminal_receipt} =>
+        {fn handle ->
+           Adapter.sign_terminal_receipt(
+             %{
+               content_digest:
+                 "sha-256:" <>
+                   Base.url_encode64(:crypto.hash(:sha256, "terminal"), padding: false)
+             },
+             handle,
+             %{}
+           )
+         end, holder},
+      {Adapter, :sign_query_projection} =>
+        {fn handle ->
+           Adapter.sign_query_projection(
+             %{
+               grant_compact: range_grant,
+               invocation_id: permission.invocation_id,
+               operation: "probe",
+               query: BoundedAuthorityReportAdapter.AcpFixtures.query()
+             },
+             handle,
+             opts
+           )
+         end, holder},
+      {Adapter, :sign_detached_artifact} =>
+        {fn handle -> Adapter.sign_detached_artifact(artifact, handle, opts) end, holder},
+      {V2, :sign_report} =>
+        {fn handle ->
+           V2.sign_report(
+             report(range_grant, "https://api.example/probe"),
+             handle,
+             opts
+           )
+         end, holder},
+      {V2, :sign_grant} => {fn handle -> V2.sign_grant(range_grant_in, handle, %{}) end, issuer},
+      {V2, :sign_anchor} =>
+        {fn handle -> V2.sign_anchor(anchor_input(), handle, %{}) end, holder},
+      {V2, :sign_key_transition} =>
+        {fn handle ->
+           V2.sign_key_transition(
+             transition_input(next),
+             handle,
+             %{}
+           )
+         end, holder},
+      {Adapter, :sign_signed_response} =>
+        {fn handle -> Adapter.sign_signed_response(response, handle, %{}) end, holder},
+      {Adapter, :sign_budget_window} =>
+        {fn handle -> Adapter.sign_budget_window(budget_window, handle, %{}) end, issuer},
       {Adapter, :sign_report} =>
         {fn handle ->
            Adapter.sign_report(

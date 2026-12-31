@@ -24,6 +24,18 @@ an explicitly trusted attestor.
 They allow only one consumption. An interceptor can arrive first and deny the legitimate
 sender. Use authenticated confidential transport and appropriate local isolation.
 
+## Which contract-major should I use?
+
+Use the one that your receiver accepts. Choose major 2 when a grant must limit a number or when
+you sign files, queries, delegation or agent sessions. Choose major 3 for P-256 keys. The adapter
+never reads the major from a credential. See [Compatibility](compatibility.md).
+
+## Does the adapter count spending or offline uses?
+
+No. It signs limits and totals that you supply. The issuer keeps the ledger. The accepting host
+counts uses in durable storage. See
+[offline use, delegation and budgets](../../how-to/offline-delegation-and-budgets.md).
+
 ## Are all errors atoms?
 
 No. Signing errors include atoms and `{:producer_error, :invalid}`. The thumbprint helper

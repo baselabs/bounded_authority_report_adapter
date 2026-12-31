@@ -53,7 +53,7 @@ defmodule BoundedAuthorityReportAdapter.PublicSurfacePrivacyTest do
 
   test "Git plumbing detects tracked, historical, merge, and annotated-tag violations" do
     repo =
-      Path.join(System.tmp_dir!(), "bara-public-privacy-#{System.unique_integer([:positive])}")
+      Path.join(System.tmp_dir!(), "adapter-public-privacy-#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(repo)
     on_exit(fn -> File.rm_rf!(repo) end)

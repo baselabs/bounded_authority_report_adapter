@@ -57,12 +57,10 @@ where the protocol requires them.
 
 ## Maintainer tasks
 
-See [Maintainer checks](documentation/how-to/maintainer-checks.md) to install the
-tracked hooks. Maintainers who operate the local confidential-identifier policy use that
-guide to activate it and check what it covers.
+Install the tracked Git hooks with `bash scripts/install-hooks.sh`. The script keeps your
+existing hooks and stops if one has the same name.
 
-Maintainers land qualified commits and handle publication and site deployment. Follow the
-[release runbook](documentation/how-to/release.md) for the qualified commit.
+Maintainers land qualified commits and handle publication and site deployment.
 Report vulnerabilities through [SECURITY.md](SECURITY.md).
 
 ## Contributions and license

@@ -4,10 +4,10 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
   @moduledoc """
   Preflight-checks the required custody callbacks and one immutable key snapshot.
 
-      mix bounded_authority_report_adapter.doctor --handle MyApp.HolderKey [--ref term] [--live] [--major 1|3]
+      mix bounded_authority_report_adapter.doctor --handle MyApp.HolderKey [--ref term] [--live] [--major 1|2|3]
 
   The doctor checks the public key, derives its RFC 7638 thumbprint and validates the
-  snapshot's closed purpose list. Pass `--major 1` for Ed25519, or
+  snapshot's closed purpose list. Pass `--major 1` or `--major 2` for Ed25519, or
   `--major 3` for P-256. A missing callback, invalid snapshot or failed live probe exits
   nonzero.
 
@@ -25,7 +25,7 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
   alias BoundedAuthorityReportAdapter.Custody
 
   @required_callbacks [key_snapshot: 1, sign: 3]
-  @valid_majors [1, 3]
+  @valid_majors [1, 2, 3]
 
   @impl Mix.Task
   def run(args) do
@@ -75,7 +75,7 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
   #=> {[], []}
   ```
   """
-  @spec check(module(), term(), boolean(), 1 | 3 | nil) :: %{
+  @spec check(module(), term(), boolean(), 1 | 2 | 3 | nil) :: %{
           fatals: [String.t()],
           advisories: [String.t()]
         }
@@ -91,10 +91,10 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
   Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.shape_report(
     MyApp.DevKey, {:holder, "holder-key-1"}, 1
   )
-  #=> "key type: Ed25519 (major-1 surface)"
+  #=> "key type: Ed25519 (majors 1 and 2)"
   ```
   """
-  @spec shape_report(module(), term(), 1 | 3 | nil) :: String.t() | nil
+  @spec shape_report(module(), term(), 1 | 2 | 3 | nil) :: String.t() | nil
   def shape_report(module, ref, major) do
     {_report, key_info} = inspect_handle(module, ref, false, major)
     key_info
@@ -137,12 +137,12 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
   end
 
   defp check_suite(_suite, nil), do: :ok
-  defp check_suite(:ed25519, 1), do: :ok
+  defp check_suite(:ed25519, major) when major in [1, 2], do: :ok
   defp check_suite(:p256, 3), do: :ok
   defp check_suite(_suite, _major), do: {:error, :wrong_suite}
 
-  defp key_info(:ed25519), do: "key type: Ed25519 (major-1 surface)"
-  defp key_info(:p256), do: "key type: P-256 (major-3 surface)"
+  defp key_info(:ed25519), do: "key type: Ed25519 (majors 1 and 2)"
+  defp key_info(:p256), do: "key type: P-256 (major 3)"
 
   defp check_purposes(snapshot, suite, live?) do
     advisories =
@@ -252,8 +252,7 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
   defp probe_high_s?(<<_r::binary-32, s::binary-32>>),
     do: :binary.decode_unsigned(s) > @ec_half_n
 
-  # Minimal-octet DER for the ECDSA backend (an internal spelling only; same
-  # construction the adapter's v3 tail uses).
+  # Minimal DER for the ECDSA backend.
   defp der_signature(<<r::binary-32, s::binary-32>>) do
     body = der_integer(r) <> der_integer(s)
     <<48, der_length(byte_size(body))::binary, body::binary>>
@@ -288,9 +287,8 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
     end
   end
 
-  # Malformed flags (e.g. --major bogus, --major 3.0, a bare --major) must
-  # be fatal usage errors, not silently dropped to the permissive default
-  # (a review finding).
+  # A malformed flag (--major bogus, --major 3.0, a bare --major) is a usage error. Dropping
+  # it would check the handle against any suite.
   defp reject_invalid_options([]), do: :ok
 
   defp reject_invalid_options(invalid) do
@@ -301,7 +299,7 @@ defmodule Mix.Tasks.BoundedAuthorityReportAdapter.Doctor do
     case Keyword.get(opts, :major) do
       nil -> {:ok, nil}
       major when major in @valid_majors -> {:ok, major}
-      _invalid -> {:error, "--major must be 1 or 3"}
+      _invalid -> {:error, "--major must be 1, 2 or 3"}
     end
   end
 

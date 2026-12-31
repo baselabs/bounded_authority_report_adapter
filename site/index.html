@@ -58,7 +58,7 @@
       <div class="actor verifier"><svg class="ic"><use href="#i-shield"/></svg><span>Verifier</span><small>check_envelope/2</small></div>
     </div>
     <ul class="badges">
-      <li>hex 2.0.0</li><li>telemetry: closed, value-free</li>
+      <li>hex 2.1.0</li><li>telemetry: closed, value-free</li>
     </ul>
   </div>
 </section>
@@ -77,7 +77,7 @@
 
 <section id="surface" class="wrap">
   <div class="sec-head"><h2>The signing surface</h2>
-  <p>Six entry points, one shared signing tail, closed error atoms or fixed producer-error tuples. The <code>BoundedAuthorityReportAdapter.V3</code> module signs the four standard objects over ES256 with P-256 keys.</p></div>
+  <p>Every function signs through your key handle and returns closed errors. <code>BoundedAuthorityReportAdapter.V2</code> signs contract-major-2 grants, which can limit a number. <code>BoundedAuthorityReportAdapter.V3</code> signs with ES256 and P-256 keys.</p></div>
   <table class="signers">
     <thead><tr><th>Function</th><th>Object</th><th>Role</th></tr></thead>
     <tbody>
@@ -87,13 +87,22 @@
       <tr><td><code>sign_key_transition/3</code></td><td>key transition</td><td><span class="role-badge">version-bound</span></td></tr>
       <tr><td><code>sign_grant/3</code></td><td>capability grant</td><td><span class="role-badge issuer">:grant</span></td></tr>
       <tr><td><code>sign_content_assertion/3</code></td><td>content assertion (<code>ba+content-assertion</code>)</td><td><span class="role-badge">version-bound</span></td></tr>
+      <tr><td><code>sign_action_approval/3</code></td><td>approval of one exact action</td><td><span class="role-badge">approver</span></td></tr>
+      <tr><td><code>sign_offline_grant/3</code></td><td>grant with limits for use while the issuer is out of reach</td><td><span class="role-badge issuer">issuer</span></td></tr>
+      <tr><td><code>sign_delegated_grant/3</code></td><td>smaller share of a grant for another holder</td><td><span class="role-badge holder">holder</span></td></tr>
+      <tr><td><code>sign_budget_assertion/3</code>, <code>sign_budget_window/3</code></td><td>spending ceiling and total, or one service's allotment</td><td><span class="role-badge issuer">issuer</span></td></tr>
+      <tr><td><code>sign_detached_artifact/3</code>, <code>sign_query_projection/3</code></td><td>proof over a file, a message or a query</td><td><span class="role-badge holder">holder</span></td></tr>
+      <tr><td><code>sign_signed_response/3</code></td><td>response to one request</td><td><span class="role-badge">responder</span></td></tr>
+      <tr><td><code>sign_permission_answer/3</code>, <code>sign_session_proof/3</code></td><td>Agent Client Protocol permission answer and session start</td><td><span class="role-badge holder">holder</span></td></tr>
+      <tr><td><code>sign_enforcement_acknowledgment/3</code></td><td>agent host's statement of how it applies a session's limits</td><td><span class="role-badge">agent host</span></td></tr>
+      <tr><td><code>sign_terminal_receipt/3</code></td><td>closing entry of a delegated task</td><td><span class="role-badge">agent host</span></td></tr>
     </tbody>
   </table>
 </section>
 
 <section id="why" class="wrap why">
   <div class="why-head">
-    <h2>What the reference guarantees</h2>
+    <h2>What the signer protects</h2>
     <p>Each signer preserves these protocol properties.</p>
   </div>
   <div class="grid3">

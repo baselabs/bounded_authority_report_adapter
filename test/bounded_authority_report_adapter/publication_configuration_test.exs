@@ -291,14 +291,9 @@ defmodule BoundedAuthorityReportAdapter.PublicationConfigurationTest do
     assert security =~ "SHA256SUMS"
     assert security =~ "release.cdx.json"
 
-    release = File.read!("documentation/how-to/release.md")
-    assert release =~ "../../SECURITY.md#verifying-a-release-supply-chain-provenance"
-
-    for source <- [security, release] do
-      assert source =~ "GitHub release"
-      refute source =~ "gh run download"
-      refute source =~ "workflow artifact"
-    end
+    assert security =~ "GitHub release"
+    refute security =~ "gh run download"
+    refute security =~ "workflow artifact"
   end
 
   defp hex_step(job) do

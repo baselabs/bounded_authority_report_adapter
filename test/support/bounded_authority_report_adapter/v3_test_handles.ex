@@ -1,11 +1,9 @@
 defmodule BoundedAuthorityReportAdapter.V3TestHandles do
   @moduledoc """
-  Test-only EC key-handle modules for the v3 signing suite (ADR-0021's
-  failure-modes matrix). Compiled in `:test` only, like every handle under
-  `test/support/` (ADR-0014).
+  Test-only EC key-handle modules for the major 3 signing suite. Compiled in `:test`
+  only, like every handle under `test/support/`.
 
-  The modules below are TOP-LEVEL (not nested under this wrapper): the
-  house pattern `test_handles.ex` documents: handles defined inside a
+  The modules below are TOP-LEVEL (not nested under this wrapper): handles defined inside a
   wrapper or at the bottom of a `_test.exs` file can stay unloaded in some
   `mix test` orderings, which makes the suites flaky.
 

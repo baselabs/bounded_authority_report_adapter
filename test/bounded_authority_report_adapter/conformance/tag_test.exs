@@ -4,7 +4,7 @@ defmodule BoundedAuthorityReportAdapter.Conformance.TagTest do
 
   The pinned vector carries only object/string/integer tags, so the
   boolean/float/array/null arms ship with zero executing coverage unless tested
-  directly (a cross-vendor finding). These tests cover every arm, including the
+  directly. These tests cover every arm, including the
   null single-element clause and the float coercion (JCS encodes integer-valued
   floats without the fractional part).
   """

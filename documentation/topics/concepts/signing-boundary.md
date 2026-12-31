@@ -23,11 +23,22 @@ the service's replay protection.
 
 ## What the adapter signs
 
-The root module signs holder proofs, local-loopback proofs, grants, boundary anchors,
-key transitions, content assertions and action approvals with Ed25519 keys.
-`BoundedAuthorityReportAdapter.V3` signs the same objects with P-256 keys and ES256 except
-for the Ed25519 loopback profile. Each function documents its
-fields, options, key-handle callbacks, result and closed errors.
+| Object | Root (Ed25519, major 1) | `V2` (Ed25519, major 2) | `V3` (ES256, major 3) |
+|---|---|---|---|
+| Grants, holder proofs, boundary anchors, key transitions | yes | yes | yes |
+| Content assertions, action approvals | yes | no | yes |
+| Local-loopback proofs | yes | no | no |
+
+The root module also signs objects that belong to one profile, always with Ed25519 keys:
+
+- offline grants, delegated grants, budget assertions and budget windows
+  ([guide](../../how-to/offline-delegation-and-budgets.md));
+- proofs over files and queries, signed responses and terminal receipts
+  ([guide](../../how-to/files-queries-and-responses.md));
+- Agent Client Protocol permission answers, session proofs and enforcement acknowledgments
+  ([guide](../../how-to/sign-agent-client-protocol.md)).
+
+Each function documents its fields, options, key-handle callbacks, result and closed errors.
 
 For a request envelope, `sign_report/3`:
 
@@ -62,7 +73,8 @@ persist results.
 | Role | Component | Key access | Responsibility |
 |---|---|---|---|
 | Issuer | Authority service | Issuer custody | Issues and revokes grants; can call this adapter to sign them. |
-| Holder | Calling agent and this signer | Holder custody through a key handle | Signs request proofs without exposing its private key. |
+| Holder | Calling agent and this signer | Holder custody through a key handle | Signs request proofs and delegated grants without exposing its private key. |
+| Responder or agent host | Service or agent host and this signer | Its own custody through a key handle | Signs responses, enforcement acknowledgments and terminal receipts. |
 | Pure verifier | Public protocol package | Caller-supplied trusted public keys | Returns cryptographic and contextual facts about signed objects. |
 | Verifying service | Consuming application | Trusted public keys and live policy state | Binds identity, reserves replay, checks revocation and applies authorization policy. |
 

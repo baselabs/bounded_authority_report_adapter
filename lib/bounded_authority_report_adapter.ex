@@ -1,7 +1,7 @@
 defmodule BoundedAuthorityReportAdapter do
   @moduledoc """
-  The signer for the Bounded Authority Protocol, contract-major 1 (the
-  `BAP1-Ed25519-SHA256` suite, Ed25519 keys).
+  The Ed25519 signer for the Bounded Authority Protocol: contract-major-1 grants, proofs and
+  chain records, and the profile objects that agents, issuers and services sign.
 
   The protocol package (`BoundedAuthorityProtocol`) produces the exact bytes to sign for
   each protocol object and verifies signed objects, but never signs. This module signs:
@@ -21,11 +21,27 @@ defmodule BoundedAuthorityReportAdapter do
   | `sign_key_transition/3` | a key transition (rotation) | `:key_transition` | `BoundedAuthorityProtocol.V1.verify_key_transition/4` |
   | `sign_content_assertion/3` | a content assertion | `:content_assertion` | `BoundedAuthorityProtocol.ContentAssertion.V1.verify_assertion/2` |
   | `sign_action_approval/3` | an action approval record and its assertion | `:action_approval` | `BoundedAuthorityProtocol.ActionApproval.V1.verify_eddsa/3` |
+  | `sign_offline_grant/3` | a grant with limits for offline use | `:offline_grant` | `BoundedAuthorityProtocol.OfflineGrant.verify_grant/3` |
+  | `sign_delegated_grant/3` | a narrower grant from one holder to the next | `:delegated_grant` | `BoundedAuthorityProtocol.Delegation.check_chain/2` |
+  | `sign_budget_assertion/3` | the ceiling and total spent under a grant | `:budget_assertion` | `BoundedAuthorityProtocol.BudgetAssertion.verify/3` |
+  | `sign_budget_window/3` | an amount allotted to one service for one window | `:budget_window` | `BoundedAuthorityProtocol.BudgetWindow.V1.verify_attestation/2` |
+  | `sign_signed_response/3` | an HTTP response to one request | `:signed_response` | `BoundedAuthorityProtocol.SignedResponse.V1.verify_response/2` |
+  | `sign_detached_artifact/3` | a holder proof over a file or message | `:artifact_proof` | `BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact.check_envelope/2` |
+  | `sign_query_projection/3` | a holder proof over an effective query | `:artifact_proof` | `BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact.check_envelope/2` |
+  | `sign_permission_answer/3` | an answer to an agent's permission request | `:permission_answer_proof` | `BoundedAuthorityProtocol.ApplicationProfile.PermissionAnswer.check_envelope/2` |
+  | `sign_session_proof/3` | the start of an agent session | `:holder_proof` | `BoundedAuthorityProtocol.SessionBounds.check_session_proof/2` |
+  | `sign_enforcement_acknowledgment/3` | how a host enforces a session's limits | `:enforcement_acknowledgment` | `BoundedAuthorityProtocol.SessionBounds.check_enforcement_acknowledgment/2` |
+  | `sign_terminal_receipt/3` | the final entry of a federation envelope | `:federation_envelope` | the `agent_blueprint_protocol` package |
 
-  `BoundedAuthorityReportAdapter.V3` is the ES256 sibling (contract-major 3, P-256 keys)
-  of the standard credential, historical evidence and content signing entry points. Both
-  modules use the same key-handle behavior. This module's signing entry points accept
-  Ed25519 keys only, and `V3`'s accept P-256 keys only.
+  Two modules hold the other contract majors, with the same key-handle behavior:
+
+    * `BoundedAuthorityReportAdapter.V2` signs contract-major-2 grants, proofs and chain
+      records with Ed25519 keys. Its grants can limit a number, and the profile functions
+      above that take a grant need one from it.
+    * `BoundedAuthorityReportAdapter.V3` signs contract-major-3 objects with ES256 and
+      P-256 keys. It also signs content assertions and action approvals.
+
+  This module and `V2` accept Ed25519 keys only. `V3` accepts P-256 keys only.
 
   The function examples continue the [README signing example](readme.html#sign-one-request).
   They use its `MyApp.DevKey` development handle with `{role, name}` references,
@@ -52,7 +68,7 @@ defmodule BoundedAuthorityReportAdapter do
   before calling `sign/3`. The custodian applies the same two checks before using the key.
   Derive the holder binding from the captured key with `public_key_thumbprint/1`.
 
-  Key and signature shapes depend on the surface. Under this module, public keys are raw
+  Key and signature shapes depend on the surface. Under this module and `V2`, public keys are raw
   32-byte Ed25519 keys that pass the protocol's strict acceptance rule
   (`BoundedAuthorityProtocol.Ed25519.acceptable_public_key?/1`), and `sign/3` returns a
   64-byte Ed25519 signature. Action approval signing also requires the snapshot key to be
@@ -83,7 +99,7 @@ defmodule BoundedAuthorityReportAdapter do
 
   The rule holds all the way down: a `:bounds` or `:role_attestation` value may itself be a
   map or a keyword list, and a malformed one is refused before any callback. A malformed
-  `:role_attestation` value on `sign_grant/3` is `:invalid_role_attestation`. Calling an
+  `:role_attestation` value on an issuer function is `:invalid_role_attestation`. Calling an
   entry point without the options argument means `%{}`.
 
   ## Errors
@@ -102,19 +118,18 @@ defmodule BoundedAuthorityReportAdapter do
       (`check_envelope/2`, `verify_grant/3`, `verify_historical_anchor/3`,
       `verify_key_transition/4`, `verify_assertion/2`). This library self-verifies signatures
       it produces and can verify an Ed25519 issuer-role attestation against supplied trust.
-    * It does not issue, track or revoke grants, and it does not hold or rotate keys. That
-      is the job of your authority service and your key custody.
+    * It does not decide who gets a grant, track or revoke grants, or hold or rotate keys.
+      That is the job of your authority service and your key custody.
+    * It keeps no state. It does not count offline uses, reserve budgets, store nonces or
+      install a sandbox. The host that relies on a signed statement does.
     * It does not transport or store anything. It returns compact strings.
   """
 
-  alias BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1, as: LocalLoopbackHttp
-  alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestationV1
+  alias BoundedAuthorityProtocol.V1
   alias BoundedAuthorityProtocol.V1.Json
-  alias BoundedAuthorityProtocol.V1.Selector
-  alias BoundedAuthorityReportAdapter.ContentSigner
   alias BoundedAuthorityReportAdapter.Custody
-  alias BoundedAuthorityReportAdapter.Options
-  alias BoundedAuthorityReportAdapter.Telemetry
+  alias BoundedAuthorityReportAdapter.Ed25519Signer
+  alias BoundedAuthorityReportAdapter.ProfileSigner
 
   @typedoc """
   Caller-owned `{module, reference}` implementing this module's key-handle behavior.
@@ -517,35 +532,8 @@ defmodule BoundedAuthorityReportAdapter do
   """
   @spec sign_report(report(), key_handle(), opts() | keyword()) ::
           {:ok, envelope()} | {:error, sign_error()}
-  def sign_report(report, key_handle, opts \\ %{}) do
-    Telemetry.sign_span(:report, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_report, :report),
-           do: do_sign_report(report, key_handle, opts)
-    end)
-  end
-
-  defp do_sign_report(report, key_handle, opts) do
-    bounds = Map.get(opts, :bounds, %{})
-    issued_at = Map.get(opts, :issued_at, System.system_time(:second))
-    proof_id = Map.get(opts, :proof_id) || generate_uuid()
-
-    with {:ok, report, grant} <- validate_report(report),
-         {:ok, %{public_key: holder_public_key} = snapshot} <-
-           Custody.snapshot(key_handle, :ed25519, :holder_proof),
-         proof = build_proof(report, holder_public_key, proof_id, issued_at),
-         {:ok, signing_input} <- produce_proof_signing_input(proof, bounds),
-         :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
-         :ok <- validate_operation_for_proof(grant, report, bounds),
-         {:ok, proof_compact} <-
-           sign_and_assemble(
-             snapshot,
-             signing_input,
-             bounds,
-             &assemble_standard_compact/3
-           ) do
-      {:ok, %{grant: report.grant_compact, proof: proof_compact}}
-    end
-  end
+  def sign_report(report, key_handle, opts \\ %{}),
+    do: Ed25519Signer.report(report, key_handle, opts, V1)
 
   @doc """
   Signs a holder proof for a development listener on the literal loopback interface.
@@ -630,35 +618,8 @@ defmodule BoundedAuthorityReportAdapter do
   @doc since: "0.5.0"
   @spec sign_local_loopback_report(local_loopback_report(), key_handle(), opts() | keyword()) ::
           {:ok, envelope()} | {:error, sign_error()}
-  def sign_local_loopback_report(report, key_handle, opts \\ %{}) do
-    Telemetry.sign_span(:local_loopback_report, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_report, :report),
-           do: do_sign_local_loopback_report(report, key_handle, opts)
-    end)
-  end
-
-  defp do_sign_local_loopback_report(report, key_handle, opts) do
-    bounds = Map.get(opts, :bounds, %{})
-    issued_at = Map.get(opts, :issued_at, System.system_time(:second))
-    proof_id = Map.get(opts, :proof_id) || generate_uuid()
-
-    with {:ok, report, grant} <- validate_local_loopback_report(report),
-         {:ok, %{public_key: holder_public_key} = snapshot} <-
-           Custody.snapshot(key_handle, :ed25519, :loopback_proof),
-         proof = build_proof(report, holder_public_key, proof_id, issued_at),
-         {:ok, signing_input} <- produce_local_loopback_signing_input(proof, bounds),
-         :ok <- validate_grant_for_proof(grant, holder_public_key, issued_at),
-         :ok <- validate_operation_for_proof(grant, report, bounds),
-         {:ok, proof_compact} <-
-           sign_and_assemble(
-             snapshot,
-             signing_input,
-             bounds,
-             &LocalLoopbackHttp.assemble_compact/3
-           ) do
-      {:ok, %{grant: report.grant_compact, proof: proof_compact}}
-    end
-  end
+  def sign_local_loopback_report(report, key_handle, opts \\ %{}),
+    do: Ed25519Signer.local_loopback_report(report, key_handle, opts)
 
   @doc """
   Signs a boundary anchor: a signed checkpoint of an append-only chain (an audit log, for
@@ -723,31 +684,8 @@ defmodule BoundedAuthorityReportAdapter do
   """
   @spec sign_anchor(anchor_input(), key_handle(), anchor_opts() | keyword()) ::
           {:ok, anchor_compact()} | {:error, anchor_sign_error()}
-  def sign_anchor(anchor_input, key_handle, opts \\ %{}) do
-    Telemetry.sign_span(:anchor, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_anchor, :anchor),
-           do: do_sign_anchor(anchor_input, key_handle, opts)
-    end)
-  end
-
-  defp do_sign_anchor(anchor_input, key_handle, opts) do
-    bounds = Map.get(opts, :bounds, %{})
-    anchored_at = Map.get(opts, :anchored_at, System.system_time(:second))
-
-    with {:ok, %{key_id: key_id, public_key: public_key} = snapshot} <-
-           Custody.snapshot(key_handle, :ed25519, :chain_anchor),
-         {:ok, anchor} <- build_anchor(anchor_input, public_key, key_id, anchored_at),
-         {:ok, signing_input} <- produce_anchor_signing_input(anchor, bounds),
-         {:ok, anchor_compact} <-
-           sign_and_assemble(
-             snapshot,
-             signing_input,
-             bounds,
-             &assemble_standard_compact/3
-           ) do
-      {:ok, %{anchor: anchor_compact}}
-    end
-  end
+  def sign_anchor(anchor_input, key_handle, opts \\ %{}),
+    do: Ed25519Signer.anchor(anchor_input, key_handle, opts, V1)
 
   @doc """
   Signs a grant: the issuer's statement that one holder key may perform the listed
@@ -855,84 +793,8 @@ defmodule BoundedAuthorityReportAdapter do
   """
   @spec sign_grant(grant_input(), key_handle(), grant_opts() | keyword()) ::
           {:ok, grant_compact()} | {:error, grant_sign_error()}
-  def sign_grant(grant_input, key_handle, opts \\ %{}) do
-    Telemetry.sign_span(:grant, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_grant, :grant),
-           do: do_sign_grant(grant_input, key_handle, opts)
-    end)
-  end
-
-  # The role-attestation gate (the protocol's `bap-role-attestation/1` profile):
-  # a second sign-time check, alongside the wrong-key guard. Neither verifies the content of
-  # what is signed. The caller supplies the attestation compact, signed by the authority, and
-  # the trusted attestor key (`HistoricalPublicKey`); the EXPECTED subject is the handle's
-  # atomic `key_snapshot/1` snapshot, never caller input, so a handle cannot present
-  # another key's attestation. The protocol's `verify_attestation/2` checks the attestor's
-  # signature, the subject, self-attestation, window containment and the half-open
-  # now-window under the caller's bounds; this gate adds the role check (the attested role
-  # must be "issuer"). Without the option, the version must allow `:grant`. Any failure
-  # here (a malformed option, a failed verification, a non-issuer role) is the single
-  # closed `{:error, :invalid_role_attestation}`, before `sign/3` and before any producer
-  # call. The options were normalized at the boundary, so a keyword list carries the option
-  # exactly as a map does, and a malformed value never reaches here.
-  defp role_attestation_gate(opts, key_id, public_key, bounds) do
-    case Map.fetch(opts, :role_attestation) do
-      {:ok, attestation} -> run_role_attestation_gate(attestation, key_id, public_key, bounds)
-      :error -> :ok
-    end
-  end
-
-  defp run_role_attestation_gate(attestation, key_id, public_key, bounds) do
-    with {:ok, {compact, expected}} <-
-           expected_attestation(attestation, key_id, public_key, bounds),
-         {:ok, %RoleAttestationV1.AttestationFacts{role: "issuer"}} <-
-           RoleAttestationV1.verify_attestation(compact, expected) do
-      :ok
-    else
-      _ -> {:error, :invalid_role_attestation}
-    end
-  end
-
-  defp expected_attestation(attestation, key_id, public_key, bounds) do
-    with true <- is_map(attestation),
-         compact when is_binary(compact) <- Map.get(attestation, :compact),
-         attestor <-
-           Map.get(attestation, :attestor),
-         true <- is_struct(attestor, BoundedAuthorityProtocol.V1.HistoricalPublicKey),
-         now <- Map.get(attestation, :now, System.system_time(:second)),
-         true <- is_integer(now) do
-      {:ok,
-       {compact,
-        %RoleAttestationV1.ExpectedAttestation{
-          attestor: attestor,
-          subject_key_id: key_id,
-          subject_public_key: public_key,
-          now: now,
-          bounds: bounds
-        }}}
-    else
-      _ -> :error
-    end
-  end
-
-  defp do_sign_grant(grant_input, key_handle, opts) do
-    bounds = Map.get(opts, :bounds, %{})
-
-    with {:ok, %{key_id: key_id, public_key: public_key} = snapshot} <-
-           Custody.snapshot(key_handle, :ed25519, :grant),
-         :ok <- role_attestation_gate(opts, key_id, public_key, bounds),
-         {:ok, grant} <- build_grant(grant_input, key_id),
-         {:ok, signing_input} <- produce_grant_signing_input(grant, bounds),
-         {:ok, grant_compact} <-
-           sign_and_assemble(
-             snapshot,
-             signing_input,
-             bounds,
-             &assemble_standard_compact/3
-           ) do
-      {:ok, %{grant: grant_compact}}
-    end
-  end
+  def sign_grant(grant_input, key_handle, opts \\ %{}),
+    do: Ed25519Signer.grant(grant_input, key_handle, opts, V1)
 
   @doc """
   Signs a key transition: the retiring key's signed statement naming its successor.
@@ -993,31 +855,8 @@ defmodule BoundedAuthorityReportAdapter do
   """
   @spec sign_key_transition(transition_input(), key_handle(), transition_opts() | keyword()) ::
           {:ok, transition_compact()} | {:error, transition_sign_error()}
-  def sign_key_transition(transition_input, key_handle, opts \\ %{}) do
-    Telemetry.sign_span(:key_transition, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_transition, :key_transition),
-           do: do_sign_key_transition(transition_input, key_handle, opts)
-    end)
-  end
-
-  defp do_sign_key_transition(transition_input, key_handle, opts) do
-    bounds = Map.get(opts, :bounds, %{})
-
-    with {:ok, %{key_id: current_key_id, public_key: current_public_key} = snapshot} <-
-           Custody.snapshot(key_handle, :ed25519, :key_transition),
-         {:ok, transition} <-
-           build_key_transition(transition_input, current_key_id, current_public_key),
-         {:ok, signing_input} <- produce_key_transition_signing_input(transition, bounds),
-         {:ok, compact} <-
-           sign_and_assemble(
-             snapshot,
-             signing_input,
-             bounds,
-             &assemble_standard_compact/3
-           ) do
-      {:ok, %{key_transition: compact}}
-    end
-  end
+  def sign_key_transition(transition_input, key_handle, opts \\ %{}),
+    do: Ed25519Signer.key_transition(transition_input, key_handle, opts, V1)
 
   @doc """
   Signs a content assertion: a standalone statement binding the SHA-256 digest of exact
@@ -1099,29 +938,8 @@ defmodule BoundedAuthorityReportAdapter do
           content_assertion_opts() | keyword()
         ) ::
           {:ok, content_assertion_compact()} | {:error, content_assertion_sign_error()}
-  def sign_content_assertion(assertion_input, key_handle, opts \\ %{}) do
-    Telemetry.sign_span(:content_assertion, fn ->
-      with {:ok, opts} <- content_assertion_opts(opts),
-           do: do_sign_content_assertion(assertion_input, key_handle, opts)
-    end)
-  end
-
-  defp do_sign_content_assertion(assertion_input, key_handle, opts) do
-    with :ok <- ContentSigner.standalone_profile(assertion_input),
-         {:ok, snapshot} <- Custody.snapshot(key_handle, :ed25519, :content_assertion) do
-      ContentSigner.produce(
-        assertion_input,
-        snapshot,
-        Map.get(opts, :bounds, %{}),
-        :eddsa,
-        &Custody.sign(snapshot, &1),
-        &verify_signature/3
-      )
-    end
-  end
-
-  defp content_assertion_opts(opts),
-    do: normalize_opts(opts, :invalid_content_assertion, :content_assertion)
+  def sign_content_assertion(assertion_input, key_handle, opts \\ %{}),
+    do: Ed25519Signer.content_assertion(assertion_input, key_handle, opts)
 
   @typedoc "The typed record, assertion identifiers and explicit Unix-second window for one approval."
   @type action_approval_input :: %{
@@ -1203,25 +1021,1125 @@ defmodule BoundedAuthorityReportAdapter do
           action_approval_opts() | keyword()
         ) ::
           {:ok, action_approval_compact()} | {:error, action_approval_sign_error()}
-  def sign_action_approval(input, key_handle, opts \\ %{}) do
-    Telemetry.sign_span(:action_approval, fn ->
-      ContentSigner.approval(input, opts, &sign_approval_content(&1, key_handle, &2))
-    end)
-  end
+  def sign_action_approval(input, key_handle, opts \\ %{}),
+    do: Ed25519Signer.action_approval(input, key_handle, opts)
 
-  defp sign_approval_content(assertion, key_handle, bounds) do
-    with {:ok, snapshot} <- Custody.snapshot(key_handle, :ed25519, :action_approval),
-         :ok <- accept_approval_key(snapshot.public_key) do
-      ContentSigner.produce(
-        assertion,
-        snapshot,
-        bounds,
-        :eddsa,
-        &Custody.sign(snapshot, &1),
-        &verify_signature/3
-      )
-    end
-  end
+  @typedoc """
+  Exact fields for `sign_offline_grant/3`: the contract-major-2 grant fields of
+  `t:BoundedAuthorityReportAdapter.V2.grant_input/0` plus `:limits`, the count, value,
+  currency, window and freshness limits for offline use. No other key is accepted.
+  """
+  @type offline_grant_input :: %{
+          issuer: binary(),
+          grant_id: binary(),
+          audiences: [binary()],
+          issued_at: integer(),
+          not_before: integer(),
+          expires_at: integer(),
+          holder_thumbprint: binary(),
+          operations: [BoundedAuthorityProtocol.V2.Operation.t()],
+          limits: BoundedAuthorityProtocol.OfflineGrant.Limits.t()
+        }
+
+  @doc """
+  Signs an offline grant: a contract-major-2 grant that also states how the holder may use
+  it while the accepting service cannot reach the issuer.
+
+  Returns `{:ok, %{grant: grant_compact}}`. A verifier checks it with
+  `BoundedAuthorityProtocol.OfflineGrant.verify_grant/3`. Ordinary contract-major-2
+  verifiers refuse it. The holder signs requests under it with
+  `BoundedAuthorityReportAdapter.V2.sign_report/3`.
+
+  The host that accepts the grant enforces the limits. It keeps the durable count of uses,
+  compares its own clock and checks the age of its withdrawal evidence. See the protocol's
+  offline grant guide.
+
+  ## Parameters
+
+    * `input`: a map with exactly the fields of `t:offline_grant_input/0`.
+    * `key_handle`: the issuer's handle. Its key version must allow `:offline_grant`.
+    * `opts`: `:bounds` and `:role_attestation`, as for `sign_grant/3`.
+
+  ## Errors
+
+    * `:invalid_grant`: a field is missing, unexpected or of the wrong type, or `opts` is
+      invalid. The key handle is not called.
+    * `:invalid_key_handle`, `:invalid_role_attestation` and `:signing_failed`: as for
+      `sign_grant/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example a
+      `:window_end` after the grant expires.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.{OfflineGrant, V2}
+
+  input = %{
+    issuer: "https://issuer.example",
+    grant_id: "urn:example:grant:field-parts",
+    audiences: ["https://parts.example"],
+    issued_at: now,
+    not_before: now,
+    expires_at: now + 86_400,
+    holder_thumbprint: holder_thumbprint,
+    operations: [%V2.Operation{name: "order_part", selectors: [:all]}],
+    limits: %OfflineGrant.Limits{
+      count: 3,
+      value: 5_000,
+      currency: "USD",
+      window_end: now + 28_800,
+      freshness: 3_600
+    }
+  }
+
+  {:ok, %{grant: offline_grant}} = BoundedAuthorityReportAdapter.sign_offline_grant(input, issuer)
+  {:ok, decoded} = OfflineGrant.decode_grant(offline_grant, %{})
+  decoded.limits.count
+  #=> 3
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_offline_grant(offline_grant_input(), key_handle(), grant_opts() | keyword()) ::
+          {:ok, grant_compact()} | {:error, grant_sign_error()}
+  def sign_offline_grant(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.offline_grant(input, key_handle, opts)
+
+  @typedoc """
+  Exact fields for `sign_delegated_grant/3`: the contract-major-2 grant fields of
+  `t:BoundedAuthorityReportAdapter.V2.grant_input/0`, plus
+
+  * `:parent_compact`, the exact grant that this link narrows;
+  * `:depth`, how many more links may follow this one;
+  * `:offline`, narrower offline limits, or `nil` when the next holder acts only online.
+  """
+  @type delegated_grant_input :: %{
+          parent_compact: binary(),
+          issuer: binary(),
+          grant_id: binary(),
+          audiences: [binary()],
+          issued_at: integer(),
+          not_before: integer(),
+          expires_at: integer(),
+          holder_thumbprint: binary(),
+          operations: [BoundedAuthorityProtocol.V2.Operation.t()],
+          depth: integer(),
+          offline: BoundedAuthorityProtocol.OfflineGrant.Limits.t() | nil
+        }
+
+  @typedoc """
+  Options that accept only `:bounds`, with the semantics in `t:opts/0`. Also accepted as a
+  keyword list.
+  """
+  @type bounds_opts :: %{
+          optional(:bounds) => BoundedAuthorityProtocol.V1.Bounds.t() | map()
+        }
+
+  @doc """
+  Signs a delegated grant: a holder passes a smaller share of its own grant to another
+  holder.
+
+  Returns `{:ok, %{grant: grant_compact}}`. The holder of the parent grant signs, so
+  `key_handle` is the parent holder's handle and `:holder_thumbprint` names the next
+  holder. A receiver checks the whole chain with
+  `BoundedAuthorityProtocol.Delegation.check_chain/2`, or a request under it with
+  `BoundedAuthorityProtocol.Delegation.check_envelope/4`. The next holder signs requests
+  with `BoundedAuthorityReportAdapter.V2.sign_report/3`.
+
+  This function signs one link. It does not check that the link stays inside its parent.
+  The receiver's chain check refuses a link that is wider than its parent, signed by
+  another key or withdrawn by the issuer.
+
+  ## Parameters
+
+    * `input`: a map with exactly the fields of `t:delegated_grant_input/0`.
+    * `key_handle`: the parent holder's handle. Its key version must allow
+      `:delegated_grant`.
+    * `opts`: `:bounds` only.
+
+  ## Errors
+
+    * `:invalid_grant`: a field is missing, unexpected or of the wrong type, or `opts` is
+      invalid. The key handle is not called.
+    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example a
+      `:depth` outside its limits.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.{Delegation, V2}
+  alias BoundedAuthorityReportAdapter.V2, as: SignerV2
+
+  {:ok, {_, worker_public, _, _}} = MyApp.DevKey.key_snapshot({:holder, "worker-key-1"})
+  {:ok, worker_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(worker_public)
+
+  root = %{
+    issuer: "https://issuer.example",
+    grant_id: "urn:example:grant:records",
+    audiences: ["https://records.example"],
+    issued_at: now,
+    not_before: now,
+    expires_at: now + 3600,
+    holder_thumbprint: holder_thumbprint,
+    operations: [%V2.Operation{name: "read_record", selectors: [:all]}]
+  }
+
+  {:ok, %{grant: root_grant}} = SignerV2.sign_grant(root, issuer)
+
+  link =
+    Map.merge(root, %{
+      parent_compact: root_grant,
+      grant_id: "urn:example:grant:records-worker",
+      expires_at: now + 600,
+      holder_thumbprint: worker_thumbprint,
+      depth: 0,
+      offline: nil
+    })
+
+  {:ok, %{grant: worker_grant}} = BoundedAuthorityReportAdapter.sign_delegated_grant(link, holder)
+  {:ok, decoded} = Delegation.decode_grant(worker_grant, %{})
+  decoded.depth
+  #=> 0
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_delegated_grant(delegated_grant_input(), key_handle(), bounds_opts() | keyword()) ::
+          {:ok, grant_compact()} | {:error, grant_sign_error()}
+  def sign_delegated_grant(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.delegated_grant(input, key_handle, opts)
+
+  @typedoc """
+  Exact fields for `sign_budget_assertion/3`.
+
+  * `:jti` identifies the assertion, `:iss` the issuer and `:aud` the service that checks it.
+  * `:grant_digest` is the raw SHA-256 digest of the exact grant compact.
+  * `:cap` and `:spent` are totals in the smallest unit of `:currency`.
+  * `:seq` rises with every assertion for the grant.
+  * `:window_start`, `:window_end` and `:iat` are integer Unix seconds.
+  """
+  @type budget_assertion_input :: %{
+          jti: binary(),
+          iss: binary(),
+          aud: binary(),
+          grant_digest: binary(),
+          currency: binary(),
+          cap: integer(),
+          spent: integer(),
+          seq: integer(),
+          window_start: integer(),
+          window_end: integer(),
+          iat: integer()
+        }
+
+  @typedoc "Signed budget result. `:budget_assertion` is the compact JWS string."
+  @type budget_assertion_compact :: %{budget_assertion: binary()}
+
+  @typedoc """
+  Closed budget-assertion error union. `:invalid_budget_assertion` means malformed fields
+  or options. The other members have the meanings in `t:grant_sign_error/0`.
+  """
+  @type budget_assertion_sign_error ::
+          :invalid_budget_assertion
+          | :invalid_key_handle
+          | :invalid_role_attestation
+          | :signing_failed
+          | {:producer_error, :invalid}
+
+  @doc """
+  Signs a budget assertion: the issuer's statement of the ceiling and the total spent so
+  far under one exact grant.
+
+  Returns `{:ok, %{budget_assertion: compact}}`. A verifier checks it with
+  `BoundedAuthorityProtocol.BudgetAssertion.verify/3`. Use `sign_budget_window/3` when the
+  totals must stay private to the issuer.
+
+  The issuer keeps the ledger. It is responsible for correct totals and for raising `:seq`
+  with every assertion. This function reads no ledger and reserves nothing.
+
+  ## Parameters
+
+    * `input`: a map with exactly the fields of `t:budget_assertion_input/0`.
+    * `key_handle`: the issuer's handle. Its key version must allow `:budget_assertion`.
+    * `opts`: `:bounds` and `:role_attestation`, as for `sign_grant/3`.
+
+  ## Errors
+
+    * `:invalid_budget_assertion`: a field is missing, unexpected or of the wrong type, or
+      `opts` is invalid. The key handle is not called.
+    * `:invalid_key_handle`, `:invalid_role_attestation` and `:signing_failed`: as for
+      `sign_grant/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example
+      `:spent` above `:cap`.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.BudgetAssertion
+
+  input = %{
+    jti: "urn:example:budget:7",
+    iss: "https://issuer.example",
+    aud: "https://records.example",
+    grant_digest: :crypto.hash(:sha256, grant),
+    currency: "USD",
+    cap: 50_000,
+    spent: 42_000,
+    seq: 7,
+    window_start: now,
+    window_end: now + 3600,
+    iat: now
+  }
+
+  {:ok, %{budget_assertion: compact}} =
+    BoundedAuthorityReportAdapter.sign_budget_assertion(input, issuer)
+
+  {:ok, decoded} = BudgetAssertion.decode(compact, %{})
+  decoded.cap - decoded.spent
+  #=> 8000
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_budget_assertion(budget_assertion_input(), key_handle(), grant_opts() | keyword()) ::
+          {:ok, budget_assertion_compact()} | {:error, budget_assertion_sign_error()}
+  def sign_budget_assertion(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.budget_assertion(input, key_handle, opts)
+
+  @typedoc """
+  Fields for `sign_budget_window/3`.
+
+  * `:jti` identifies the attestation, `:iss` the issuer and `:aud` the one service that
+    draws from the allotment.
+  * `:budget` names the budget. `:unit` is a currency code or any unit you count.
+  * `:grant_digest` is the raw SHA-256 digest of the exact grant compact, from
+    `BoundedAuthorityProtocol.BudgetWindow.V1.grant_digest/2`.
+  * `:allot` is the amount for this window and `:seq` its position, starting at 1.
+  * `:window_start`, `:window_end`, `:iat`, `:nbf` and `:exp` are integer Unix seconds with
+    `window_start <= nbf < exp <= window_end` and `iat <= nbf`.
+  """
+  @type budget_window_input :: %{
+          jti: binary(),
+          iss: binary(),
+          aud: binary(),
+          budget: binary(),
+          unit: binary(),
+          grant_digest: binary(),
+          allot: integer(),
+          seq: integer(),
+          window_start: integer(),
+          window_end: integer(),
+          iat: integer(),
+          nbf: integer(),
+          exp: integer()
+        }
+
+  @typedoc "Signed allotment result. `:budget_window` is the compact JWS string."
+  @type budget_window_compact :: %{budget_window: binary()}
+
+  @typedoc """
+  Closed budget-window error union. `:invalid_budget_window` means malformed fields or
+  options. The other members have the meanings in `t:grant_sign_error/0`.
+  """
+  @type budget_window_sign_error ::
+          :invalid_budget_window
+          | :invalid_key_handle
+          | :invalid_role_attestation
+          | :signing_failed
+          | {:producer_error, :invalid}
+
+  @doc """
+  Signs a budget window: the issuer allots an amount to one service, for one time window,
+  under one exact grant (`bap-budget-window/1`).
+
+  Returns `{:ok, %{budget_window: compact}}`. The service checks it with
+  `BoundedAuthorityProtocol.BudgetWindow.V1.verify_attestation/2`, then compares its own
+  total with `BoundedAuthorityProtocol.BudgetWindow.V1.allotment_headroom/2`. The issuer's
+  ceiling and total spent are not in the signed statement.
+
+  A budget window only narrows what the grant allows. The service keeps the durable total
+  that it has drawn, and the highest `:seq` that it has accepted.
+
+  ## Parameters
+
+    * `input`: a map with the fields of `t:budget_window_input/0`.
+    * `key_handle`: the issuer's handle. Its key version must allow `:budget_window`.
+    * `opts`: `:bounds` and `:role_attestation`, as for `sign_grant/3`.
+
+  ## Errors
+
+    * `:invalid_budget_window`: a field is missing or of the wrong type, or `opts` is
+      invalid.
+    * `:invalid_key_handle`, `:invalid_role_attestation` and `:signing_failed`: as for
+      `sign_grant/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example a
+      negative `:allot`, a `:seq` of 0 or a validity interval outside the window.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.BudgetWindow.V1, as: BudgetWindow
+
+  {:ok, grant_digest} = BudgetWindow.grant_digest(grant, %{})
+
+  {:ok, %{budget_window: compact}} =
+    BoundedAuthorityReportAdapter.sign_budget_window(
+      %{
+        jti: "urn:example:budget-window:archive-1",
+        iss: "https://issuer.example",
+        aud: "https://records.example",
+        budget: "urn:example:budget:archive-storage",
+        unit: "megabyte",
+        grant_digest: grant_digest,
+        allot: 2_500,
+        seq: 1,
+        window_start: now,
+        window_end: now + 86_400,
+        iat: now,
+        nbf: now,
+        exp: now + 3600
+      },
+      issuer
+    )
+
+  {:ok, {_, issuer_public_key, _, _}} = MyApp.DevKey.key_snapshot({:issuer, "issuer-key-1"})
+
+  {:ok, facts} =
+    BudgetWindow.verify_attestation(compact, %BudgetWindow.ExpectedBudgetWindow{
+      attestor: %V1.HistoricalPublicKey{
+        key_id: "issuer-key-1",
+        public_key: issuer_public_key,
+        valid_from: now - 60,
+        valid_before: now + 86_400
+      },
+      issuer: "https://issuer.example",
+      audience: "https://records.example",
+      budget: "urn:example:budget:archive-storage",
+      unit: "megabyte",
+      grant_digest: grant_digest,
+      min_seq: 0,
+      max_age: 300,
+      now: now + 1,
+      bounds: %{}
+    })
+
+  # 2,500 allotted, 1,900 drawn in this window with the new request included.
+  BudgetWindow.allotment_headroom(facts, 1_900)
+  #=> {:ok, 600}
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_budget_window(budget_window_input(), key_handle(), grant_opts() | keyword()) ::
+          {:ok, budget_window_compact()} | {:error, budget_window_sign_error()}
+  def sign_budget_window(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.budget_window(input, key_handle, opts)
+
+  @typedoc """
+  Fields for `sign_signed_response/3`.
+
+  * `:iss` identifies the responder and `:aud` the one requester.
+  * `:iat` is integer Unix seconds and `:status` the final HTTP status, 200 through 599.
+  * `:request_digest` and `:context_digest` are raw 32-byte digests that your host defines.
+    Neither can be all zeros.
+  * `:content` is the exact response content, before any content coding. It can be empty.
+  * `:provenance` is a list of up to eight distinct labels, returned in order to the
+    verifier.
+  """
+  @type signed_response_input :: %{
+          iss: binary(),
+          aud: binary(),
+          iat: integer(),
+          status: integer(),
+          request_digest: binary(),
+          content: binary(),
+          context_digest: binary(),
+          provenance: [binary()]
+        }
+
+  @typedoc "Signed response result. `:signed_response` is the compact JWS string."
+  @type signed_response_compact :: %{signed_response: binary()}
+
+  @typedoc """
+  Closed signed-response error union. `:invalid_signed_response` means malformed fields or
+  options. The other members have the meanings in `t:sign_error/0`.
+  """
+  @type signed_response_sign_error ::
+          :invalid_signed_response
+          | :invalid_key_handle
+          | :signing_failed
+          | {:producer_error, :invalid}
+
+  @doc """
+  Signs an HTTP response: the responder states that this status and this content answer one
+  authenticated request (`bap-signed-response/http/1`).
+
+  Returns `{:ok, %{signed_response: compact}}`. The requester checks it with
+  `BoundedAuthorityProtocol.SignedResponse.V1.verify_response/2` and the content bytes that
+  it received. A signed response grants nothing and does not prove that it is recent.
+
+  Pass the content itself. The protocol package computes its digest, so the signed digest
+  always matches bytes that the signer held. Your host defines the request and context
+  digests. The request digest must identify one request that the host authenticated and
+  never reuses. Sign at most one final response for each request digest.
+
+  ## Parameters
+
+    * `input`: a map with the fields of `t:signed_response_input/0`.
+    * `key_handle`: the responder's handle. Its key version must allow `:signed_response`.
+    * `opts`: `:bounds` only. Its `response_body_bytes` value limits the content.
+
+  ## Errors
+
+    * `:invalid_signed_response`: a field is missing or of the wrong type, or `opts` is
+      invalid.
+    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example a
+      status outside 200 through 599, a repeated provenance label or content above the
+      limit.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.SignedResponse.V1, as: SignedResponse
+
+  responder = {MyApp.DevKey, {:host, "records-responder-1"}}
+  body = ~s({"archived":"minutes-2026-10-01.pdf"})
+  request_digest = :crypto.hash(:sha256, "the request that the host authenticated")
+  context_digest = :crypto.hash(:sha256, "application/json records.example/archive")
+
+  {:ok, %{signed_response: compact}} =
+    BoundedAuthorityReportAdapter.sign_signed_response(
+      %{
+        iss: "https://records.example",
+        aud: "urn:example:requester:archive-agent",
+        iat: now,
+        status: 200,
+        request_digest: request_digest,
+        content: body,
+        context_digest: context_digest,
+        provenance: ["records.example/archive"]
+      },
+      responder
+    )
+
+  {:ok, {_, responder_public_key, _, _}} =
+    MyApp.DevKey.key_snapshot({:host, "records-responder-1"})
+
+  expected = %SignedResponse.ExpectedSignedResponse{
+    responder: %V1.HistoricalPublicKey{
+      key_id: "records-responder-1",
+      public_key: responder_public_key,
+      valid_from: now - 60,
+      valid_before: now + 3600
+    },
+    issuer: "https://records.example",
+    audience: "urn:example:requester:archive-agent",
+    request_digest: request_digest,
+    status: 200,
+    content: body,
+    context_digest: context_digest,
+    bounds: %{}
+  }
+
+  {:ok, _facts} = SignedResponse.verify_response(compact, expected)
+  SignedResponse.verify_response(compact, %{expected | content: "changed"})
+  #=> {:error, :invalid}
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_signed_response(signed_response_input(), key_handle(), bounds_opts() | keyword()) ::
+          {:ok, signed_response_compact()} | {:error, signed_response_sign_error()}
+  def sign_signed_response(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.signed_response(input, key_handle, opts)
+
+  @typedoc """
+  Fields for `sign_detached_artifact/3`.
+
+  * `:grant_compact` is a contract-major-2 grant or an offline grant.
+  * `:invocation_id` and `:operation` are as in `t:report/0`.
+  * `:cast_arguments` is the tagged argument tree that your host reads from the artifact.
+  * `:artifact_digest` is the raw 32-byte digest of the exact artifact bytes, from
+    `BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact.artifact_digest/2` or its
+    streaming functions.
+  * `:artifact_format` names the format, as agreed with the receiver.
+  * `:nonce` is optional. Leave it out or pass `nil` when the receiver requires none.
+  """
+  @type detached_artifact_input :: %{
+          optional(:nonce) => binary() | nil,
+          grant_compact: binary(),
+          invocation_id: binary(),
+          operation: binary(),
+          cast_arguments: Json.value(),
+          artifact_digest: binary(),
+          artifact_format: binary()
+        }
+
+  @doc """
+  Signs a holder proof over a file or message instead of an HTTP request.
+
+  Returns `{:ok, %{grant: grant_compact, proof: proof_compact}}` with the grant unchanged.
+  The receiver checks the pair and the digest of the bytes that it received with
+  `BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact.check_envelope/2`.
+
+  Compute the digest and read the arguments before you call this function. It reads no
+  file. It also does not compare the grant's holder, window, operation or selectors with
+  the artifact. The receiver's check does.
+
+  A delegated grant is refused on this path.
+
+  ## Parameters
+
+    * `input`: a map with the fields of `t:detached_artifact_input/0`.
+    * `key_handle`: the holder's handle. Its key version must allow `:artifact_proof`.
+    * `opts`: `:bounds`, `:issued_at` and `:proof_id`, as for `sign_report/3`.
+
+  ## Errors
+
+    * `:invalid_report`: a field is missing or of the wrong type, the grant is not a
+      contract-major-2 or offline grant, or `opts` is invalid. The key handle is not
+      called.
+    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example a
+      digest that is not 32 bytes.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact
+  alias BoundedAuthorityProtocol.V2
+  alias BoundedAuthorityReportAdapter.V2, as: SignerV2
+
+  {:ok, %{grant: measurement_grant}} =
+    SignerV2.sign_grant(
+      %{
+        issuer: "https://issuer.example",
+        grant_id: "urn:example:grant:measurements",
+        audiences: ["https://records.example"],
+        issued_at: now,
+        not_before: now,
+        expires_at: now + 3600,
+        holder_thumbprint: holder_thumbprint,
+        operations: [
+          %V2.Operation{
+            name: "record_measurement",
+            selectors: [{:lte, ["celsius"], {:integer, 25}}]
+          }
+        ]
+      },
+      issuer
+    )
+
+  artifact = ~s({"celsius":21})
+  {:ok, arguments} = V1.Json.decode(artifact)
+  {:ok, digest} = DetachedArtifact.artifact_digest(artifact, %{})
+
+  {:ok, envelope} =
+    BoundedAuthorityReportAdapter.sign_detached_artifact(
+      %{
+        grant_compact: measurement_grant,
+        invocation_id: "6d7e8f90-ab1c-4d2e-8f3a-4b5c6d7e8f90",
+        operation: "record_measurement",
+        cast_arguments: arguments,
+        artifact_digest: digest,
+        artifact_format: "urn:example:measurement-json:v1"
+      },
+      holder,
+      issued_at: now
+    )
+
+  envelope.grant == measurement_grant
+  #=> true
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_detached_artifact(detached_artifact_input(), key_handle(), opts() | keyword()) ::
+          {:ok, envelope()} | {:error, sign_error()}
+  def sign_detached_artifact(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.detached_artifact(input, key_handle, opts)
+
+  @typedoc """
+  Exact fields for `sign_query_projection/3`. `:query` is the effective query after your
+  query engine has applied its types and defaults. `:grant_compact` is a contract-major-2
+  grant. The other fields are as in `t:detached_artifact_input/0`.
+  """
+  @type query_projection_input :: %{
+          optional(:nonce) => binary() | nil,
+          grant_compact: binary(),
+          invocation_id: binary(),
+          operation: binary(),
+          query: BoundedAuthorityProtocol.QueryProjection.NormalizedQuery.t()
+        }
+
+  @typedoc """
+  Signed query result: the unchanged `:grant`, the holder's `:proof` and the exact
+  `:artifact` bytes to send with them.
+  """
+  @type query_projection_envelope :: %{grant: binary(), proof: binary(), artifact: binary()}
+
+  @doc """
+  Signs the effective client query and returns the exact bytes that the proof covers.
+
+  Returns `{:ok, %{grant: grant_compact, proof: proof_compact, artifact: bytes}}`. Send all
+  three. The receiver decodes the artifact with
+  `BoundedAuthorityProtocol.QueryProjection.decode/2`, checks the proof with
+  `BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact.check_envelope/2`, projects
+  its own query again and requires equal bytes before it runs the query.
+
+  The artifact format is always `io.bounded-authority/query-projection`. The query is
+  projected and encoded before the key handle is called. As with
+  `sign_detached_artifact/3`, the receiver compares the grant with the query.
+
+  ## Parameters
+
+    * `input`: a map with exactly the fields of `t:query_projection_input/0`.
+    * `key_handle`: the holder's handle. Its key version must allow `:artifact_proof`.
+    * `opts`: `:bounds`, `:issued_at` and `:proof_id`, as for `sign_report/3`.
+
+  ## Errors
+
+    * `:invalid_report`: a field is missing, unexpected or of the wrong type, the grant is
+      not a contract-major-2 grant, or `opts` is invalid.
+    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `{:producer_error, :invalid}`: the protocol package cannot express the query or
+      refused another value. The key handle is not called for a refused query.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.{QueryProjection, V2}
+  alias BoundedAuthorityReportAdapter.V2, as: SignerV2
+
+  {:ok, %{grant: query_grant}} =
+    SignerV2.sign_grant(
+      %{
+        issuer: "https://issuer.example",
+        grant_id: "urn:example:grant:search",
+        audiences: ["https://records.example"],
+        issued_at: now,
+        not_before: now,
+        expires_at: now + 3600,
+        holder_thumbprint: holder_thumbprint,
+        operations: [
+          %V2.Operation{name: "query", selectors: [{:equals, ["resource"], {:string, "records"}}]}
+        ]
+      },
+      issuer
+    )
+
+  query = %QueryProjection.NormalizedQuery{
+    resource: "records",
+    field: "search",
+    arguments: {:object, []},
+    filter: {:array, [{:string, "true"}]},
+    selections: {:array, [{:array, [{:string, "id"}]}]},
+    sort: {:array, []},
+    page: {:object, []}
+  }
+
+  {:ok, envelope} =
+    BoundedAuthorityReportAdapter.sign_query_projection(
+      %{
+        grant_compact: query_grant,
+        invocation_id: "7e8f90ab-1c2d-4e3f-9a4b-5c6d7e8f90ab",
+        operation: "query",
+        query: query
+      },
+      holder,
+      issued_at: now
+    )
+
+  {:ok, projected} = QueryProjection.project(query, %{})
+  QueryProjection.decode(envelope.artifact, %{}) == {:ok, projected}
+  #=> true
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_query_projection(query_projection_input(), key_handle(), opts() | keyword()) ::
+          {:ok, query_projection_envelope()} | {:error, sign_error()}
+  def sign_query_projection(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.query_projection(input, key_handle, opts)
+
+  @typedoc """
+  The exact pending permission request: the operation, its tagged arguments and the session
+  that asked.
+  """
+  @type permission_request :: %{
+          operation: binary(),
+          cast_arguments: Json.value(),
+          session_id: binary()
+        }
+
+  @typedoc """
+  Exact fields for `sign_permission_answer/3`. `:proof_id` belongs to the input here, not to
+  the options. `:selected_option` is the identifier of the chosen option. `:nonce` is
+  optional.
+  """
+  @type permission_answer_input :: %{
+          optional(:nonce) => binary() | nil,
+          grant_compact: binary(),
+          proof_id: binary(),
+          invocation_id: binary(),
+          request: permission_request(),
+          selected_option: binary()
+        }
+
+  @typedoc """
+  Options that accept `:bounds` and `:issued_at`, with the semantics in `t:opts/0`. Also
+  accepted as a keyword list.
+  """
+  @type timed_opts :: %{
+          optional(:bounds) => BoundedAuthorityProtocol.V1.Bounds.t() | map(),
+          optional(:issued_at) => integer()
+        }
+
+  @typedoc "Signed answer: the unchanged `:grant` and `:selected_option`, and the new `:proof`."
+  @type permission_answer_envelope :: %{
+          grant: binary(),
+          proof: binary(),
+          selected_option: binary()
+        }
+
+  @doc """
+  Signs a holder's answer to an Agent Client Protocol (ACP) permission request.
+
+  Returns `{:ok, %{grant: grant_compact, proof: proof_compact, selected_option: option}}`.
+  The agent host checks it against the request that it saved, with
+  `BoundedAuthorityProtocol.ApplicationProfile.PermissionAnswer.check_envelope/2`.
+
+  The grant must name the operation `ba.acp.permission.approve`. The proof covers the
+  pending operation, its arguments, the session and the selected option. The
+  [ACP signing guide](sign-agent-client-protocol.html) shows the full flow.
+
+  ## Parameters
+
+    * `input`: a map with exactly the fields of `t:permission_answer_input/0`.
+    * `key_handle`: the holder's handle. Its key version must allow
+      `:permission_answer_proof`.
+    * `opts`: `:bounds` and `:issued_at`.
+
+  ## Errors
+
+    * `:invalid_report`: a field is missing, unexpected or of the wrong type, the grant is
+      not a contract-major-2 grant, or `opts` is invalid. The key handle is not called.
+    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example a
+      session identifier with a control character.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.V2
+  alias BoundedAuthorityReportAdapter.V2, as: SignerV2
+
+  {:ok, %{grant: answer_grant}} =
+    SignerV2.sign_grant(
+      %{
+        issuer: "https://issuer.example",
+        grant_id: "urn:example:grant:permission-answers",
+        audiences: ["https://agent.example"],
+        issued_at: now,
+        not_before: now,
+        expires_at: now + 600,
+        holder_thumbprint: holder_thumbprint,
+        operations: [%V2.Operation{name: "ba.acp.permission.approve", selectors: [:all]}]
+      },
+      issuer
+    )
+
+  {:ok, answer} =
+    BoundedAuthorityReportAdapter.sign_permission_answer(
+      %{
+        grant_compact: answer_grant,
+        proof_id: "urn:example:proof:permission-1",
+        invocation_id: "8f90ab1c-2d3e-4f4a-8b5c-6d7e8f90ab1c",
+        request: %{
+          operation: "write_file",
+          cast_arguments: {:object, [{"path", {:string, "/work/notes.txt"}}]},
+          session_id: "session:example"
+        },
+        selected_option: "allow-once"
+      },
+      holder,
+      issued_at: now
+    )
+
+  answer.selected_option
+  #=> "allow-once"
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_permission_answer(permission_answer_input(), key_handle(), timed_opts() | keyword()) ::
+          {:ok, permission_answer_envelope()} | {:error, sign_error()}
+  def sign_permission_answer(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.permission_answer(input, key_handle, opts)
+
+  @typedoc """
+  Exact fields for `sign_session_proof/3`.
+
+  * `:target_uri` is the HTTPS endpoint of the agent host.
+  * `:working_directory`, `:roots` and `:tool_servers` are the settings that the session
+    will start with, in the form of `BoundedAuthorityProtocol.SessionBounds.SessionContext`.
+  * `:bounds_digest` is the raw 32-byte digest of the policy, from
+    `BoundedAuthorityProtocol.SessionBounds.bounds_digest/2`.
+  * `:statement_digest` is the raw SHA-256 digest of the exact signed bounds statement.
+  * `:nonce` is the statement's nonce. It is required and not empty.
+  """
+  @type session_proof_input :: %{
+          grant_compact: binary(),
+          invocation_id: binary(),
+          target_uri: binary(),
+          working_directory: binary(),
+          roots: [map()],
+          tool_servers: [map()],
+          bounds_digest: binary(),
+          statement_digest: binary(),
+          nonce: binary()
+        }
+
+  @doc """
+  Signs the proof that starts an Agent Client Protocol (ACP) session inside limits that an
+  issuer signed.
+
+  Returns `{:ok, %{grant: grant_compact, proof: proof_compact}}`. The agent host checks it
+  with `BoundedAuthorityProtocol.SessionBounds.check_session_proof/2`, which also checks
+  the bounds statement, both digests and that the session stays inside the limits. Do not
+  replace that check with `BoundedAuthorityProtocol.V2.check_envelope/2`.
+
+  The protocol fixes the method `POST` and the operation `ba.acp.session.create`, which the
+  grant must name. This function does not check the bounds statement or start a session.
+  The [ACP signing guide](sign-agent-client-protocol.html) shows the full flow.
+
+  ## Parameters
+
+    * `input`: a map with exactly the fields of `t:session_proof_input/0`.
+    * `key_handle`: the holder's handle. Its key version must allow `:holder_proof`.
+    * `opts`: `:bounds`, `:issued_at` and `:proof_id`, as for `sign_report/3`.
+
+  ## Errors
+
+    * `:invalid_report`: a field is missing, unexpected or of the wrong type, the nonce is
+      empty, the grant is not a contract-major-2 grant, or `opts` is invalid. The key
+      handle is not called.
+    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example a
+      relative path or an all-zero digest.
+
+  ## Example
+
+  ```elixir
+  alias BoundedAuthorityProtocol.{SessionBounds, V2}
+  alias BoundedAuthorityReportAdapter.V2, as: SignerV2
+
+  {:ok, %{grant: session_grant}} =
+    SignerV2.sign_grant(
+      %{
+        issuer: "https://issuer.example",
+        grant_id: "urn:example:grant:sessions",
+        audiences: ["https://agent.example"],
+        issued_at: now,
+        not_before: now,
+        expires_at: now + 600,
+        holder_thumbprint: holder_thumbprint,
+        operations: [%V2.Operation{name: "ba.acp.session.create", selectors: [:all]}]
+      },
+      issuer
+    )
+
+  policy = %SessionBounds.SandboxBounds{
+    file_system_roots: [%{"path" => "/work", "mode" => "write"}],
+    command_patterns: [],
+    network_destinations: [],
+    publication: nil
+  }
+
+  {:ok, bounds_digest} = SessionBounds.bounds_digest(policy, %{})
+  statement = "the exact bounds statement that the issuer sent"
+
+  {:ok, session} =
+    BoundedAuthorityReportAdapter.sign_session_proof(
+      %{
+        grant_compact: session_grant,
+        invocation_id: "90ab1c2d-3e4f-4a5b-9c6d-7e8f90ab1c2d",
+        target_uri: "https://agent.example/acp",
+        working_directory: "/work",
+        roots: [%{"path" => "/work", "mode" => "write"}],
+        tool_servers: [],
+        bounds_digest: bounds_digest,
+        statement_digest: :crypto.hash(:sha256, statement),
+        nonce: "session-challenge-1"
+      },
+      holder,
+      issued_at: now
+    )
+
+  session.grant == session_grant
+  #=> true
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_session_proof(session_proof_input(), key_handle(), opts() | keyword()) ::
+          {:ok, envelope()} | {:error, sign_error()}
+  def sign_session_proof(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.session_proof(input, key_handle, opts)
+
+  @typedoc """
+  Exact fields for `sign_enforcement_acknowledgment/3`. The digests are those of
+  `t:session_proof_input/0`. `:session_id` is the identifier that the host returned.
+  `:mechanisms` has one entry for each part of the policy, in the form
+  `%{"member" => pointer, "mechanism" => name}`.
+  """
+  @type enforcement_acknowledgment_input :: %{
+          bounds_digest: binary(),
+          statement_digest: binary(),
+          invocation_id: binary(),
+          session_id: binary(),
+          mechanisms: [map()]
+        }
+
+  @typedoc "Signed acknowledgment. `:enforcement_acknowledgment` is the compact JWS string."
+  @type enforcement_acknowledgment_compact :: %{enforcement_acknowledgment: binary()}
+
+  @doc """
+  Signs the agent host's statement of how it enforces the limits of one Agent Client
+  Protocol (ACP) session.
+
+  Returns `{:ok, %{enforcement_acknowledgment: compact}}`. The client checks it with
+  `BoundedAuthorityProtocol.SessionBounds.check_enforcement_acknowledgment/2` before it
+  sends work.
+
+  Apply the limits first, then sign. The signature proves only that the host made the
+  statement. Neither this library nor the verifier inspects the sandbox. The
+  [ACP signing guide](sign-agent-client-protocol.html) shows the full flow.
+
+  ## Parameters
+
+    * `input`: a map with exactly the fields of `t:enforcement_acknowledgment_input/0`.
+    * `key_handle`: the agent host's handle. Its key version must allow
+      `:enforcement_acknowledgment`.
+    * `opts`: `:bounds` and `:issued_at`.
+
+  ## Errors
+
+    * `:invalid_report`: a field is missing, unexpected or of the wrong type, or `opts` is
+      invalid. The key handle is not called.
+    * `:invalid_key_handle` and `:signing_failed`: as for `sign_report/3`.
+    * `{:producer_error, :invalid}`: the protocol package refused a value, for example an
+      unknown mechanism name.
+
+  ## Example
+
+  ```elixir
+  agent_host = {MyApp.DevKey, {:host, "agent-host-key-1"}}
+
+  input = %{
+    bounds_digest: :crypto.hash(:sha256, "the policy"),
+    statement_digest: :crypto.hash(:sha256, "the exact bounds statement"),
+    invocation_id: "90ab1c2d-3e4f-4a5b-9c6d-7e8f90ab1c2d",
+    session_id: "session:example",
+    mechanisms: [
+      %{"member" => "/file_system_roots", "mechanism" => "filesystem-mediation"},
+      %{"member" => "/file_system_roots/0", "mechanism" => "filesystem-mediation"},
+      %{"member" => "/command_patterns", "mechanism" => "deny-all"},
+      %{"member" => "/network_destinations", "mechanism" => "deny-all"},
+      %{"member" => "/publication", "mechanism" => "deny-all"}
+    ]
+  }
+
+  {:ok, %{enforcement_acknowledgment: _compact}} =
+    BoundedAuthorityReportAdapter.sign_enforcement_acknowledgment(input, agent_host,
+      issued_at: now
+    )
+
+  BoundedAuthorityReportAdapter.sign_enforcement_acknowledgment(input, holder)
+  #=> {:error, :invalid_key_handle}
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_enforcement_acknowledgment(
+          enforcement_acknowledgment_input(),
+          key_handle(),
+          timed_opts() | keyword()
+        ) ::
+          {:ok, enforcement_acknowledgment_compact()} | {:error, sign_error()}
+  def sign_enforcement_acknowledgment(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.enforcement_acknowledgment(input, key_handle, opts)
+
+  @typedoc """
+  The one field for `sign_terminal_receipt/3`: `:content_digest`, the envelope digest as
+  `"sha-256:"` followed by 43 base64url characters. An all-zero digest is refused.
+  """
+  @type terminal_receipt_input :: %{content_digest: binary()}
+
+  @typedoc """
+  Options for `sign_terminal_receipt/3`. Optional `:issued_at` is integer Unix seconds from
+  0 through 253402300799 and defaults to the system time. Also accepted as a keyword list.
+  """
+  @type terminal_receipt_opts :: %{optional(:issued_at) => integer()}
+
+  @typedoc """
+  Signed receipt entry. `:signature` is a tagged JSON object to place in the `signatures`
+  list of the federation envelope.
+  """
+  @type terminal_receipt_signature :: %{signature: Json.value()}
+
+  @typedoc """
+  Closed terminal-receipt error union. `:invalid_terminal_receipt` means a malformed digest
+  or option. `:invalid_key_handle` also covers a key identifier that contains a period.
+  `:signing_failed` has the meaning in `t:sign_error/0`.
+  """
+  @type terminal_receipt_sign_error ::
+          :invalid_terminal_receipt | :invalid_key_handle | :signing_failed
+
+  @doc """
+  Signs the entry that closes a delegated task in an Agent Blueprint Protocol federation
+  envelope.
+
+  Returns `{:ok, %{signature: entry}}`. Your host builds the envelope, computes its digest,
+  adds the entry and checks the result with the
+  [`agent_blueprint_protocol`](https://hex.pm/packages/agent_blueprint_protocol) package.
+  The entry is an Ed25519 signature over unencoded canonical JSON (RFC 7797), not a compact
+  JWS, so the protocol package has no verifier for it.
+
+  The host owns the task's state. Sign one final outcome for each task.
+
+  ## Parameters
+
+    * `input`: a map with exactly `:content_digest`.
+    * `key_handle`: the host's handle. Its key version must allow `:federation_envelope`.
+    * `opts`: `:issued_at` only.
+
+  ## Errors
+
+    * `:invalid_terminal_receipt`: the digest or `opts` is invalid. The key handle is not
+      called.
+    * `:invalid_key_handle`: as for `sign_report/3`, or the key identifier contains a
+      period or is not valid UTF-8.
+    * `:signing_failed`: as for `sign_report/3`.
+
+  ## Example
+
+  ```elixir
+  task_host = {MyApp.DevKey, {:host, "task-host-key-1"}}
+  digest = :crypto.hash(:sha256, "the canonical envelope without signatures")
+
+  {:ok, %{signature: {:object, entry}}} =
+    BoundedAuthorityReportAdapter.sign_terminal_receipt(
+      %{content_digest: "sha-256:" <> Base.url_encode64(digest, padding: false)},
+      task_host,
+      issued_at: now
+    )
+
+  Enum.map(entry, &elem(&1, 0))
+  #=> ["protected", "signed_attributes", "signature"]
+  ```
+  """
+  @doc since: "2.1.0"
+  @spec sign_terminal_receipt(
+          terminal_receipt_input(),
+          key_handle(),
+          terminal_receipt_opts() | keyword()
+        ) ::
+          {:ok, terminal_receipt_signature()} | {:error, terminal_receipt_sign_error()}
+  def sign_terminal_receipt(input, key_handle, opts \\ %{}),
+    do: ProfileSigner.terminal_receipt(input, key_handle, opts)
 
   @doc """
   Returns the raw RFC 7638 thumbprint of a public key: the 32-byte SHA-256 digest that a
@@ -1266,411 +2184,6 @@ defmodule BoundedAuthorityReportAdapter do
     else
       _invalid -> {:error, :invalid}
     end
-  end
-
-  # ---------------------------------------------------------------------------
-  # The shared signing tail (the universal-companion primitive).
-  #
-  # Custody.sign → verify_signature → assemble_compact. Every object this
-  # library signs flows through here. verify_signature is the wrong-key guard
-  # (found in review of the first signer): a signature that does not verify against
-  # the resolved public key is :signing_failed, never a silent false-success.
-  #
-  # The assembler parameter selects BAP's compact assembler for the signing
-  # input's profile: the standard kind goes to V1.assemble_compact/3, the
-  # local-loopback kind to the profile's assemble_compact/3. BAP enforces the
-  # pairing structurally (each assembler accepts exactly its own input kinds),
-  # so a mis-wired pair fails closed as {:producer_error, :invalid} rather than
-  # producing wrong-profile bytes.
-  # ---------------------------------------------------------------------------
-
-  @compile {:inline, assemble_standard_compact: 3}
-
-  defp assemble_standard_compact(signing_input, signature, bounds) do
-    BoundedAuthorityProtocol.V1.assemble_compact(signing_input, signature, bounds)
-  end
-
-  defp sign_and_assemble(snapshot, signing_input, bounds, assembler) do
-    with {:ok, signature} <- Custody.sign(snapshot, signing_input.message),
-         :ok <- verify_signature(signing_input.message, signature, snapshot.public_key) do
-      case assembler.(signing_input, signature, bounds) do
-        {:ok, compact} -> {:ok, compact}
-        {:error, :invalid} -> {:error, {:producer_error, :invalid}}
-      end
-    end
-  end
-
-  # Use the protocol's strict verification rule for every Ed25519 signature.
-  defp verify_signature(message, signature, holder_public_key)
-       when is_binary(message) and is_binary(signature) and is_binary(holder_public_key) do
-    if BoundedAuthorityProtocol.Ed25519.verify_strict(message, signature, holder_public_key),
-      do: :ok,
-      else: {:error, :signing_failed}
-  end
-
-  defp verify_signature(_message, _signature, _public_key), do: {:error, :signing_failed}
-
-  defp validate_grant_for_proof(grant, public_key, issued_at) do
-    with {:ok, thumbprint} <- public_key_thumbprint(public_key),
-         true <- thumbprint == grant.holder_thumbprint do
-      if grant.not_before <= issued_at and issued_at < grant.expires_at,
-        do: :ok,
-        else: {:error, :grant_window_mismatch}
-    else
-      false -> {:error, :holder_key_mismatch}
-      {:error, :invalid} -> {:error, :invalid_key_handle}
-    end
-  end
-
-  # The grant must name the proof's operation, and the cast arguments must satisfy that
-  # operation's selectors, before custody signs. The verifier repeats both checks.
-  defp validate_operation_for_proof(grant, report, bounds) do
-    case Enum.filter(grant.operations, &(&1.name == report.operation)) do
-      [operation] ->
-        case Selector.match_all(operation.selectors, report.cast_arguments, bounds) do
-          :ok -> :ok
-          {:error, :invalid} -> {:error, :selector_mismatch}
-        end
-
-      _absent ->
-        {:error, :operation_mismatch}
-    end
-  end
-
-  defp validate_report(report) when is_map(report) do
-    with {:ok, grant_compact} <- required_binary(report, :grant_compact),
-         {:ok, grant} <- decode_report_grant(grant_compact),
-         {:ok, operation} <- required_binary(report, :operation),
-         {:ok, method} <- required_binary(report, :method),
-         {:ok, target_uri} <- required_binary(report, :target_uri),
-         {:ok, invocation_id} <- required_binary(report, :invocation_id),
-         cast_arguments = Map.get(report, :cast_arguments),
-         :ok <- validate_cast_arguments(cast_arguments),
-         nonce = Map.get(report, :nonce),
-         :ok <- validate_nonce(nonce) do
-      {:ok,
-       %{
-         grant_compact: grant_compact,
-         operation: operation,
-         method: method,
-         target_uri: target_uri,
-         invocation_id: invocation_id,
-         cast_arguments: cast_arguments,
-         nonce: nonce
-       }, grant}
-    end
-  end
-
-  defp validate_report(_report), do: {:error, :invalid_report}
-
-  defp decode_report_grant(grant_compact) do
-    case BoundedAuthorityProtocol.V1.decode_grant(grant_compact, %{}) do
-      {:ok, grant} -> {:ok, grant}
-      {:error, :invalid} -> {:error, :invalid_report}
-    end
-  end
-
-  # The local-loopback report: the SAME field checks as validate_report/1 (the
-  # shared helpers carry every invariant). The profile requires the nonce
-  # to be present (nil is fine on the standard profile, which treats it
-  # as optional; the loopback profile's replay defense assumes it). Presence +
-  # shape here; profile semantics + bounds stay BAP's at produce time.
-  defp validate_local_loopback_report(report) when is_map(report) do
-    with {:ok, report, grant} <- validate_report(report),
-         :ok <- require_non_empty_nonce(report.nonce) do
-      {:ok, report, grant}
-    end
-  end
-
-  defp validate_local_loopback_report(_report), do: {:error, :invalid_report}
-
-  defp require_non_empty_nonce(nonce) when is_binary(nonce) and byte_size(nonce) > 0, do: :ok
-
-  defp require_non_empty_nonce(_nonce), do: {:error, :invalid_report}
-
-  defp required_binary(report, key) do
-    case Map.fetch(report, key) do
-      {:ok, value} when is_binary(value) -> {:ok, value}
-      _ -> {:error, :invalid_report}
-    end
-  end
-
-  defp validate_cast_arguments(nil), do: {:error, :invalid_report}
-
-  defp validate_cast_arguments(_value), do: :ok
-
-  defp validate_nonce(nil), do: :ok
-
-  defp validate_nonce(nonce) when is_binary(nonce), do: :ok
-
-  defp validate_nonce(_nonce), do: {:error, :invalid_report}
-
-  defp accept_approval_key(public_key) do
-    if BoundedAuthorityProtocol.Ed25519.torsion_free?(public_key),
-      do: :ok,
-      else: {:error, :invalid_key_handle}
-  end
-
-  defp build_proof(report, holder_public_key, proof_id, issued_at) do
-    %BoundedAuthorityProtocol.V1.Proof{
-      holder_public_key: holder_public_key,
-      proof_id: proof_id,
-      method: report.method,
-      target_uri: report.target_uri,
-      issued_at: issued_at,
-      nonce: report.nonce,
-      invocation_id: report.invocation_id,
-      operation: report.operation,
-      grant_compact: report.grant_compact,
-      cast_arguments: report.cast_arguments
-    }
-  end
-
-  defp produce_proof_signing_input(proof, bounds) do
-    case BoundedAuthorityProtocol.V1.proof_signing_input(proof, bounds) do
-      {:ok, signing_input} -> {:ok, signing_input}
-      {:error, :invalid} -> {:error, {:producer_error, :invalid}}
-    end
-  end
-
-  # The local-loopback profile's producer: the same fold, through the profile
-  # facade. Admission (canonical literal-loopback URI) and the profile's
-  # mandatory-nonce semantics are enforced HERE, in BAP, by delegation: this
-  # library passes the caller's target_uri through unchanged.
-  defp produce_local_loopback_signing_input(proof, bounds) do
-    case LocalLoopbackHttp.proof_signing_input(proof, bounds) do
-      {:ok, signing_input} -> {:ok, signing_input}
-      {:error, :invalid} -> {:error, {:producer_error, :invalid}}
-    end
-  end
-
-  defp build_anchor(anchor_input, public_key, key_id, anchored_at) when is_map(anchor_input) do
-    with {:ok, anchor_id} <- required_anchor_binary(anchor_input, :anchor_id),
-         {:ok, chain_id} <- required_anchor_binary(anchor_input, :chain_id),
-         {:ok, sequence} <- required_sequence(anchor_input, :sequence),
-         {:ok, chain_hash} <- required_anchor_binary(anchor_input, :chain_hash) do
-      {:ok,
-       %BoundedAuthorityProtocol.V1.BoundaryAnchor{
-         anchor_id: anchor_id,
-         anchored_at: anchored_at,
-         chain_id: chain_id,
-         sequence: sequence,
-         chain_hash: chain_hash,
-         key_id: key_id,
-         public_key: public_key
-       }}
-    end
-  end
-
-  defp build_anchor(_anchor_input, _public_key, _key_id, _anchored_at),
-    do: {:error, :invalid_anchor}
-
-  defp required_anchor_binary(anchor_input, key) do
-    case Map.fetch(anchor_input, key) do
-      {:ok, value} when is_binary(value) -> {:ok, value}
-      _ -> {:error, :invalid_anchor}
-    end
-  end
-
-  defp required_sequence(anchor_input, key) do
-    case Map.fetch(anchor_input, key) do
-      {:ok, value} when is_integer(value) and value >= 0 -> {:ok, value}
-      _ -> {:error, :invalid_anchor}
-    end
-  end
-
-  defp produce_anchor_signing_input(anchor, bounds) do
-    case BoundedAuthorityProtocol.V1.boundary_anchor_signing_input(anchor, bounds) do
-      {:ok, signing_input} -> {:ok, signing_input}
-      {:error, :invalid} -> {:error, {:producer_error, :invalid}}
-    end
-  end
-
-  # The grant's content is validated for presence + shape HERE (clean :invalid_grant on a
-  # missing/malformed field); BAP's producer validates SEMANTICS (identifier grammar, time
-  # coherence, the 32-byte holder_thumbprint, operation shape) and a semantic violation
-  # surfaces as {:producer_error, :invalid}. key_id is NEVER read from grant_input: it
-  # comes from the handle's key snapshot (the _key_id param), so a caller
-  # :key_id smuggled into the map is silently ignored.
-  defp build_grant(grant_input, key_id) when is_map(grant_input) do
-    with {:ok, issuer} <- required_grant_binary(grant_input, :issuer),
-         {:ok, grant_id} <- required_grant_binary(grant_input, :grant_id),
-         {:ok, audiences} <- required_grant_audiences(grant_input),
-         {:ok, issued_at} <- required_grant_integer(grant_input, :issued_at),
-         {:ok, not_before} <- required_grant_integer(grant_input, :not_before),
-         {:ok, expires_at} <- required_grant_integer(grant_input, :expires_at),
-         {:ok, holder_thumbprint} <- required_grant_binary(grant_input, :holder_thumbprint),
-         {:ok, operations} <- required_grant_operations(grant_input) do
-      {:ok,
-       %BoundedAuthorityProtocol.V1.Grant{
-         key_id: key_id,
-         issuer: issuer,
-         grant_id: grant_id,
-         audiences: audiences,
-         issued_at: issued_at,
-         not_before: not_before,
-         expires_at: expires_at,
-         holder_thumbprint: holder_thumbprint,
-         operations: operations
-       }}
-    end
-  end
-
-  defp build_grant(_grant_input, _key_id), do: {:error, :invalid_grant}
-
-  defp required_grant_binary(grant_input, key) do
-    case Map.fetch(grant_input, key) do
-      {:ok, value} when is_binary(value) -> {:ok, value}
-      _ -> {:error, :invalid_grant}
-    end
-  end
-
-  defp required_grant_integer(grant_input, key) do
-    case Map.fetch(grant_input, key) do
-      {:ok, value} when is_integer(value) -> {:ok, value}
-      _ -> {:error, :invalid_grant}
-    end
-  end
-
-  defp required_grant_audiences(grant_input) do
-    # An IMPROPER list (["a" | :tail]) passes is_list/1 but raises inside
-    # Enum.all?/2: the closed-error contract requires rejecting it as data
-    # (a review finding; the same defect existed on the v1 path).
-    case Map.fetch(grant_input, :audiences) do
-      {:ok, audiences} when is_list(audiences) and audiences != [] ->
-        if proper_list?(audiences) and Enum.all?(audiences, &is_binary/1),
-          do: {:ok, audiences},
-          else: {:error, :invalid_grant}
-
-      _ ->
-        {:error, :invalid_grant}
-    end
-  end
-
-  defp proper_list?([]), do: true
-
-  defp proper_list?([_head | rest]), do: proper_list?(rest)
-
-  defp proper_list?(_improper), do: false
-
-  defp required_grant_operations(grant_input) do
-    # Operations are %V1.Operation{} structs; shape + the unique-name constraint are
-    # BAP's to enforce at produce-time. Here we assert a non-empty list is present.
-    case Map.fetch(grant_input, :operations) do
-      {:ok, operations} when is_list(operations) and operations != [] -> {:ok, operations}
-      _ -> {:error, :invalid_grant}
-    end
-  end
-
-  defp produce_grant_signing_input(grant, bounds) do
-    case BoundedAuthorityProtocol.V1.grant_signing_input(grant, bounds) do
-      {:ok, signing_input} -> {:ok, signing_input}
-      {:error, :invalid} -> {:error, {:producer_error, :invalid}}
-    end
-  end
-
-  # The transition's content is validated for presence + shape HERE (clean :invalid_transition
-  # on a missing/malformed field; next_public_key is pre-checked for 32 bytes: the
-  # adapter pre-checks PUBLIC KEYS for 32 bytes, before calling the producer; digests like
-  # grant's holder_thumbprint defer to BAP). BAP's
-  # producer validates SEMANTICS: identifier grammar, time bounds, and distinct_fingerprints
-  # (a self-transition where next_public_key == current_public_key surfaces here as
-  # {:producer_error, :invalid}). current_{key_id, public_key} come from the handle's atomic
-  # key snapshot (the _current_* params), so a caller :current_key_id /
-  # :current_public_key smuggled into the map is silently ignored.
-  defp build_key_transition(transition_input, current_key_id, current_public_key)
-       when is_map(transition_input) do
-    with {:ok, transition_id} <- required_transition_binary(transition_input, :transition_id),
-         {:ok, chain_id} <- required_transition_binary(transition_input, :chain_id),
-         {:ok, effective_at} <- required_transition_integer(transition_input, :effective_at),
-         {:ok, next_key_id} <- required_transition_binary(transition_input, :next_key_id),
-         {:ok, next_public_key} <- required_transition_public_key(transition_input) do
-      {:ok,
-       %BoundedAuthorityProtocol.V1.KeyTransition{
-         transition_id: transition_id,
-         chain_id: chain_id,
-         effective_at: effective_at,
-         current_key_id: current_key_id,
-         current_public_key: current_public_key,
-         next_key_id: next_key_id,
-         next_public_key: next_public_key
-       }}
-    end
-  end
-
-  defp build_key_transition(_transition_input, _current_key_id, _current_public_key),
-    do: {:error, :invalid_transition}
-
-  defp required_transition_binary(transition_input, key) do
-    case Map.fetch(transition_input, key) do
-      {:ok, value} when is_binary(value) -> {:ok, value}
-      _ -> {:error, :invalid_transition}
-    end
-  end
-
-  defp required_transition_integer(transition_input, key) do
-    case Map.fetch(transition_input, key) do
-      {:ok, value} when is_integer(value) -> {:ok, value}
-      _ -> {:error, :invalid_transition}
-    end
-  end
-
-  # next_public_key is a raw 32-byte Ed25519 public key (the successor). Pre-checked HERE
-  # (fail-fast :invalid_transition) rather than deferred to BAP's producer: public keys get
-  # the adapter's 32-byte guard (the same rule as the key resolvers).
-  defp required_transition_public_key(transition_input) do
-    case Map.fetch(transition_input, :next_public_key) do
-      {:ok, value} when is_binary(value) and byte_size(value) == 32 -> {:ok, value}
-      _ -> {:error, :invalid_transition}
-    end
-  end
-
-  defp produce_key_transition_signing_input(transition, bounds) do
-    case BoundedAuthorityProtocol.V1.key_transition_signing_input(transition, bounds) do
-      {:ok, signing_input} -> {:ok, signing_input}
-      {:error, :invalid} -> {:error, {:producer_error, :invalid}}
-    end
-  end
-
-  # Options at the boundary (BoundedAuthorityReportAdapter.Options), before any callback: a
-  # plain map or a keyword list with only the keys this kind of entry point accepts, each
-  # with a value of the right kind. Anything else is the entry point's closed input error;
-  # a malformed :role_attestation value is :invalid_role_attestation.
-  defp normalize_opts(opts, input_error, object) do
-    case Options.normalize(opts, Options.schema(object)) do
-      {:ok, opts} -> {:ok, opts}
-      {:error, :role_attestation} -> {:error, :invalid_role_attestation}
-      {:error, _option} -> {:error, input_error}
-    end
-  end
-
-  defp generate_uuid do
-    # UUID v4 per RFC 4122: 16 random bytes, then overwrite byte 6's high nibble
-    # with the version (0100 = 4) and byte 8's high two bits with the variant
-    # (10). The proof's `jti` (proof_id) is gated by BAP's `valid_identifier?`
-    # → `StringOrUri.valid?` (a looser URI-safe-string check, not UUID-only), so
-    # a UUID is chosen by convention (DPoP `jti` is conventionally a UUID), not
-    # because BAP requires it. The canonical UUID shape also satisfies the
-    # `valid_uuid?` gate that the caller's `invocation_id` must pass.
-    import Bitwise
-
-    <<b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15>> =
-      :crypto.strong_rand_bytes(16)
-
-    versioned_byte = (b6 &&& 0x0F) ||| 0x40
-    varianted_byte = (b8 &&& 0x3F) ||| 0x80
-
-    <<b0, b1, b2, b3, b4, b5, versioned_byte, b7, varianted_byte, b9, b10, b11, b12, b13, b14,
-      b15>>
-    |> Base.encode16(case: :lower)
-    |> format_uuid_hex()
-  end
-
-  defp format_uuid_hex(
-         <<a::binary-size(8), b::binary-size(4), c::binary-size(4), d::binary-size(4),
-           e::binary-size(12)>>
-       ) do
-    "#{a}-#{b}-#{c}-#{d}-#{e}"
   end
 
   @doc """

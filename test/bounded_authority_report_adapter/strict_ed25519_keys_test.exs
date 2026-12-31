@@ -22,6 +22,7 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
 
   use ExUnit.Case, async: true
 
+  alias AgentBlueprintProtocol.Signature
   alias BoundedAuthorityProtocol.ContentAssertion.V1, as: Content
   alias BoundedAuthorityProtocol.Ed25519
   alias BoundedAuthorityProtocol.V1
@@ -61,6 +62,147 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
       invocation_id: "123e4567-e89b-42d3-a456-426614174000",
       cast_arguments: @cast,
       nonce: "challenge-#{i}"
+    }
+  end
+
+  defp run(:sign_signed_response, i, handle) do
+    Adapter.sign_signed_response(
+      %{
+        iss: "urn:example:responder",
+        aud: "urn:example:requester:strict-#{i}",
+        iat: @now,
+        status: 200,
+        request_digest: :crypto.hash(:sha256, "strict-request-#{i}"),
+        content: "strict response body",
+        context_digest: :crypto.hash(:sha256, "strict-context"),
+        provenance: ["strict/#{i}"]
+      },
+      handle
+    )
+  end
+
+  defp run(:sign_budget_window, i, handle) do
+    Adapter.sign_budget_window(
+      %{
+        jti: "urn:example:budget-window:strict-#{i}",
+        iss: "https://issuer.example.test",
+        aud: "urn:example:acceptor:strict",
+        budget: "urn:example:budget:strict",
+        unit: "USD",
+        grant_digest: :crypto.hash(:sha256, holder_grant_compact()),
+        allot: 100,
+        seq: i,
+        window_start: @now,
+        window_end: @now + 86_400,
+        iat: @now,
+        nbf: @now,
+        exp: @now + 3600
+      },
+      handle
+    )
+  end
+
+  defp run(:sign_query_projection, i, handle) do
+    {public, _} = TestKeys.holder_keypair()
+
+    input = %{
+      issuer: "https://issuer.example",
+      grant_id: "urn:example:grant:query",
+      audiences: ["https://api.example"],
+      issued_at: 100,
+      not_before: 100,
+      expires_at: 200,
+      holder_thumbprint: TestKeys.holder_thumbprint_raw(public),
+      operations: [%BoundedAuthorityProtocol.V2.Operation{name: "record", selectors: [:all]}]
+    }
+
+    {:ok, %{grant: grant}} = Adapter.V2.sign_grant(input, {HonestKey, @seed})
+
+    Adapter.sign_query_projection(
+      %{
+        grant_compact: grant,
+        invocation_id: report(i).invocation_id,
+        operation: "record",
+        query: BoundedAuthorityReportAdapter.AcpFixtures.query(),
+        nonce: "challenge-#{i}"
+      },
+      handle
+    )
+  end
+
+  defp run(:sign_terminal_receipt, i, handle) do
+    Adapter.sign_terminal_receipt(
+      %{
+        content_digest:
+          "sha-256:" <>
+            Base.url_encode64(:crypto.hash(:sha256, "terminal-#{i}"), padding: false)
+      },
+      handle,
+      issued_at: @now
+    )
+  end
+
+  defp run(:sign_offline_grant, i, handle) do
+    input =
+      Map.put(protocol_grant_input(i), :limits, %BoundedAuthorityProtocol.OfflineGrant.Limits{
+        count: 10,
+        currency: "USD",
+        value: 100,
+        window_end: @now + 1800,
+        freshness: 60
+      })
+
+    Adapter.sign_offline_grant(input, handle)
+  end
+
+  defp run(:sign_budget_assertion, i, handle) do
+    {:ok, %{grant: grant}} = Adapter.V2.sign_grant(protocol_grant_input(i), {HonestKey, @seed})
+
+    Adapter.sign_budget_assertion(
+      %{
+        jti: "urn:example:budget:strict-#{i}",
+        iss: "https://issuer.example",
+        aud: "https://api.example",
+        grant_digest: :crypto.hash(:sha256, grant),
+        currency: "USD",
+        cap: 100,
+        spent: 25,
+        seq: i,
+        window_start: @now,
+        window_end: @now + 1800,
+        iat: @now
+      },
+      handle
+    )
+  end
+
+  defp run(:sign_delegated_grant, i, handle) do
+    input = protocol_grant_input(i)
+    {:ok, %{grant: parent}} = Adapter.V2.sign_grant(input, {HonestKey, @seed})
+
+    child =
+      Map.merge(input, %{
+        parent_compact: parent,
+        grant_id: "urn:example:child:strict-#{i}",
+        depth: 1,
+        offline: nil
+      })
+
+    Adapter.sign_delegated_grant(child, handle)
+  end
+
+  defp protocol_grant_input(i) do
+    {holder, _} = TestKeys.holder_keypair()
+
+    %{
+      issuer: "https://issuer.example",
+      grant_id: "urn:example:grant:protocol-#{i}",
+      audiences: ["https://api.example"],
+      issued_at: @now,
+      not_before: @now,
+      expires_at: @now + 3600,
+      holder_thumbprint: TestKeys.holder_thumbprint_raw(holder),
+      operations: [%BoundedAuthorityProtocol.V2.Operation{name: "record", selectors: [:all]}]
     }
   end
 
@@ -147,7 +289,14 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
     :sign_anchor,
     :sign_grant,
     :sign_key_transition,
-    :sign_content_assertion
+    :sign_content_assertion,
+    :sign_signed_response,
+    :sign_budget_window,
+    :sign_budget_assertion,
+    :sign_offline_grant,
+    :sign_delegated_grant,
+    :sign_query_projection,
+    :sign_terminal_receipt
   ]
 
   # Runs attempts until one is not a self-check refusal. A forgery that lands comes back as
@@ -233,7 +382,18 @@ defmodule BoundedAuthorityReportAdapter.StrictEd25519KeysTest do
       test "#{function}" do
         assert {:ok, %{} = signed} = run(unquote(function), 1, {HonestKey, @seed})
         assert map_size(signed) >= 1
-        assert Enum.all?(Map.values(signed), &(is_binary(&1) and byte_size(&1) > 0))
+
+        if unquote(function) == :sign_terminal_receipt do
+          {:ok, {key_id, public, _, _}} = HonestKey.key_snapshot(@seed)
+
+          assert {:ok, %Signature.Attributes{purpose: :federation_envelope}} =
+                   Signature.verify(
+                     signed.signature,
+                     [%Signature.PublicKey{key_id: key_id, algorithm: :ed25519, key: public}]
+                   )
+        else
+          assert Enum.all?(Map.values(signed), &(is_binary(&1) and byte_size(&1) > 0))
+        end
       end
     end
   end

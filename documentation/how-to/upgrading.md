@@ -4,6 +4,25 @@ Use this guide to update an existing adapter integration. Follow the steps for t
 boundaries you cross. See [Compatibility](../topics/reference/compatibility.md) for current
 requirements and [CHANGELOG](../../CHANGELOG.md) for the release history.
 
+## Upgrading to 2.1
+
+Set the adapter dependency to `~> 2.1` and run
+`mix deps.update bounded_authority_report_adapter bounded_authority_protocol`. This release needs
+protocol 2.1.0 or a later 2.x release. If your app declares the protocol directly, make sure that its
+requirement admits 2.1.0.
+
+Existing calls, results and signed bytes are unchanged. Your key handles keep working. To use a new
+signing function:
+
+1. Add its purpose to the key versions that may sign it. The
+   [purpose table](../topics/concepts/key-custody.md#signing-purposes) lists each one. Until then the
+   function returns `{:error, :invalid_key_handle}`.
+2. If your custodian classifies messages with its own code, teach it the new message types and the
+   one unencoded payload that a terminal receipt uses. `Custody.purpose/1` already knows them.
+3. If you match telemetry objects exactly, add the new ones from the
+   [telemetry reference](../topics/reference/telemetry.md#the-closed-axes).
+4. Run the doctor with `--major 2` for a key that signs contract-major-2 objects.
+
 ## Upgrading to version 2
 
 Report signing returns `:holder_key_mismatch` when the handle's key differs from the
@@ -41,67 +60,25 @@ before enabling the new package.
 The [custody guide](../topics/concepts/key-custody.md#signing-purposes) lists the purposes and the
 language-neutral signing rule. The protocol credential bytes are unchanged.
 
-## 1.5.1
+## Upgrading to 1.x
 
-Run `mix deps.update bounded_authority_report_adapter`; the `~> 1.5` requirement already
-admits it. `sign_action_approval/3` on either suite now returns
-`{:error, :invalid_action_approval}` for a malformed input map, record field or bounds
-option, as the [errors guide](../topics/reference/errors.md#action-approval-signing) documents. Version 1.5.0
-returned `{:error, {:producer_error, :invalid}}` for some of these inputs. Protocol value
-and limit violations still return `{:error, {:producer_error, :invalid}}`.
+Update one release line at a time and run your integration checks between steps. From 1.0.0 the
+[stability contract](#stability-contract) applies.
 
-## 1.5.0
+- **1.5.1:** `sign_action_approval/3` returns `{:error, :invalid_action_approval}` for a malformed
+  input map, record field or bounds option. Version 1.5.0 returned
+  `{:error, {:producer_error, :invalid}}` for some of them. Protocol value and limit violations still
+  do.
+- **1.5.0:** Action approvals and ES256 content assertions need `key_snapshot/1`. Ed25519 approval
+  signing refuses a public key outside the prime-order subgroup with
+  `{:error, :invalid_key_handle}`.
+- **1.0.0:** A grant with a float-tagged whole number in a selector value, such as `{:float, 2.0}`, is
+  refused with `{:producer_error, :invalid}`. Use `{:integer, 2}`.
+- **1.0.0:** `:role_attestation` accepts only `:compact`, `:attestor` and `:now`. Any other key returns
+  `{:error, :invalid_role_attestation}`.
+- **1.0.0:** The telemetry emitter functions are internal. Attach a handler to the events instead.
 
-Set the adapter dependency to `~> 1.5` and run
-`mix deps.update bounded_authority_report_adapter bounded_authority_protocol`. If your app
-also declares the protocol directly, make sure that requirement admits protocol 1.5.0 or
-a later 1.x release.
-
-Use `key_snapshot/1` on handles for either suite's `sign_action_approval/3` and for
-`BoundedAuthorityReportAdapter.V3.sign_content_assertion/3`. Return the key ID, public key
-and immutable signing reference in one call. Ed25519 action approval signing rejects a
-public key outside the prime-order subgroup as `{:error, :invalid_key_handle}` before
-calling `sign/2`. See the [key custody guide](../topics/concepts/key-custody.md) for the handle contract.
-
-## 1.4.0
-
-Set the adapter dependency to `~> 1.4` and run `mix deps.update bounded_authority_report_adapter`.
-The [release verification instructions](../../SECURITY.md#verifying-a-release-supply-chain-provenance)
-show how to check the archives and their source commit. Some doctor messages have been
-reworded. Use the fatal or advisory classification when deciding how to act on a finding.
-
-## 1.0.0: the stability contract takes effect
-
-Use `{:bounded_authority_report_adapter, "~> 1.0"}`. The protocol requirement is now `~> 1.0`;
-run `mix deps.update bounded_authority_report_adapter bounded_authority_protocol`. From 1.0.0 the
-[stability contract](#stability-contract) below is in force.
-
-What a caller may need to change:
-
-- **Whole numbers in selector values are integers.** Protocol 1.0 carries erratum 6: a grant
-  whose selector value holds a float-tagged whole number (`{:float, 2.0}`, at any depth or in a
-  range bound) is refused with `{:producer_error, :invalid}` before `sign/2` is called. Pass
-  `{:integer, 2}` instead. Floats with a fractional part are unchanged.
-- **`:role_attestation` refuses unknown keys.** Only `:compact`, `:attestor` and `:now` are
-  accepted; anything else returns `{:error, :invalid_role_attestation}`. A misspelled `:now` was
-  previously ignored, so the attestation was evaluated at the current time.
-- **The telemetry emitters are internal.** `Telemetry.sign_span/2`, `Telemetry.emit_start/1`
-  and `Telemetry.emit_stop/3` are no longer documented. If you called one, attach a handler to the events
-  instead; the event names, measurements and closed metadata are the contract.
-
-New: `public_key_thumbprint/1` returns a key's raw RFC 7638 thumbprint in one call.
-
-## 0.12.0: protocol requirement
-
-Use `{:bounded_authority_report_adapter, "~> 0.12.0"}`. The protocol requirement is now
-`~> 0.9.1`; update any application constraint that still selects 0.8.x, then run
-`mix deps.update bounded_authority_report_adapter bounded_authority_protocol`.
-
-Protocol 0.9.0 added canonical-signature refusals to its producers. The adapter already
-normalizes ES256 signatures and validates signing results, so its signing API and wire formats
-are unchanged. The Livebook and its diagram now ship in the Hex archive and HexDocs.
-
-## 0.11.0: options are checked; the protocol dependency is a range
+## 0.11.0: options are checked
 
 ### Breaking changes
 
@@ -133,183 +110,44 @@ A `sign_grant/3` refused with `:invalid_role_attestation` used to be reported wi
 `:invalid_role_attestation`. If a handler or alert matches the result classes exactly, add
 the new one; a `:signing_failed` alert stops firing for role-attestation refusals.
 
-### The protocol dependency is a range
+## Before 0.11.0
 
-The protocol requirement moves from the exact `== 0.8.0` to `~> 0.8.0`: the floor is the
-release that carries the strict Ed25519 rule, and the ceiling is the next protocol minor.
-The range itself changes no wire bytes, signing behavior or error atoms. If your
-application locks `bounded_authority_protocol` at a 0.8.x release, `mix deps.get`
-resolves it alongside this package without an override.
+Releases before 0.11.0 required one exact protocol version. Remove any override that holds the
+protocol back, then update both packages together. These changes can affect your code:
 
-## 0.10.0: strict Ed25519 key acceptance and the BAP 0.8.0 pin
-
-0.10.0 moves the exact protocol pin to `0.8.0`, the release that adds
-`BoundedAuthorityProtocol.Ed25519`, and uses it in two places.
-
-Migration notes:
-
-- **A handle presenting a weak Ed25519 key is now refused.** If `public_key/1`,
-  `key_identity/1` or `signing_identity/1` returns a small-order point, a non-canonical
-  encoding or a string that is not on the curve, every entry point returns
-  `{:error, :invalid_key_handle}` before `sign/2` is called. A key generated by any
-  conforming Ed25519 implementation is unaffected.
-- **The self-check is strict.** A signature that verifies under the raw backend but not
-  under BAP's strict rule is now `{:error, :signing_failed}`. An ordinary signature from a conforming signer is unaffected.
-- **No new error atom, no API change.** `mix deps.update bounded_authority_report_adapter`
-  is the whole migration; the example app's lock moves with it.
-
-## 0.9.0: content assertions and the BAP 0.7.0 pin
-
-0.9.0 adds `sign_content_assertion/3` for BAP's standalone
-`bap-content-assertion/1` profile, and the exact protocol pin moves to `0.7.0`, the release
-that carries that profile.
-
-Migration notes:
-
-- **Existing entry points behave as before.** The pin move is additive for this library's
-  existing calls; `mix deps.update bounded_authority_report_adapter` is the whole migration.
-- **Identifier admission is unchanged by this pin move.** BAP 0.7.0 changes no existing
-  profile's bytes or verdicts.
-- **New closed error `:invalid_content_assertion`** for malformed options or missing or
-  wrongly typed input members of `sign_content_assertion/3`; telemetry adds the
-  `:content_assertion` object and maps that error to `:invalid_input`.
-- **Code that builds `%BoundedAuthorityProtocol.V1.Bounds{}` literally** must add the new
-  `content_bytes` key (a BAP 0.7.0 change); override maps are unaffected.
-- **Pin policy:** this package now follows published protocol releases directly;
-  consumers adopt protocol and adapter releases on their own schedules.
-
-## 0.8.0: the role-attestation gate and the BAP 0.6.0 pin
-
-0.8.0 adds the optional `:role_attestation` input to `sign_grant/3`: an
-authority-signed `bap-role-attestation/1` compact plus the caller-trusted attestor key
-gate grant signing on the attested role being `"issuer"` and the attested subject
-matching the handle's atomic signing identity, before `sign/2` is ever called.
-The exact protocol pin moves to `0.6.0` (the role-attestation release; additive, no
-verdict changes on existing input).
-
-Migration notes:
-
-- **Nothing changes for callers that do not supply `:role_attestation`.** The
-  declaration-only issuer-role gate and every existing verdict are unchanged; `mix deps.update`
-  under the new pin is the whole migration for existing consumers.
-- **The gate binds to the handle snapshot, never caller input**: decoy
-  `subject_key_id` / `subject_public_key` keys in the option are ignored, a keyword-list
-  opts form is honored (not silently dropped), and an explicit `nil` is malformed.
-- **V3's `sign_grant/3` fails closed on the option** with `{:error, :invalid_role_attestation}`
- : the profile is Ed25519-bound at schema 1, so no P-256 subject can be attested under it;
-  the option is the major-1 surface's.
-- **`sbom` (dev/test) moves ~> 0.11**: no consumer impact.
-
-## 0.7.0: the ES256 surface (`BoundedAuthorityReportAdapter.V3`) and one v1 tightening
-
-0.7.0 adds the contract-major-3 signing surface: the same four
-standard instantiations over the `BAP3-ES256-SHA256` suite (EC P-256 keys,
-raw `r || s` signatures with adapter-owned low-S normalization), selected by
-module name. The exact protocol pin moves to `0.5.1`.
-
-Migration notes:
-
-- **Nothing changes for existing major-1 consumers or handles.** The v1
-  signing path is byte-identical for valid v1 inputs (pinned by a
-  byte-identity suite captured before the change).
-- **One deliberate v1 tightening:** `sign_report/3` and
-  `sign_local_loopback_report/3` now reject a `grant_compact` that is not a
-  v1 grant (a v2 or v3 grant, or a malformed compact) with
-  `{:error, :invalid_report}` before signing, instead of emitting an
-  envelope that `BoundedAuthorityProtocol.V1.check_envelope/2` later rejects.
-  Callers that fed grants of another major see the earlier, clearer error.
-- **v3 handles** return the 65-byte uncompressed-SEC1 public key and the
-  64-byte raw `r || s` signature (DER is rejected as `:signing_failed`;
-  convert at the handle). See the [P-256 custody guide](../topics/concepts/key-custody.md) and the
-  doctor's `--major 3` gate.
-
-## 0.6.3
-
-The protocol pin moves to `bounded_authority_protocol == 0.4.1`: the September 17, 2026 protocol
-release is wire-identical to 0.4.0 (docs and tooling only), so no signing or verification
-behavior changes; consumers gain nothing functional and lose nothing by staying on 0.6.2 with
-protocol 0.4.0 until they choose to move. Also in 0.6.3: the spitfire 0.4.2 transitive and the
-README cross-links to the protocol repository.
-
-## 0.6.0
-
-The protocol dependency now selects `bounded_authority_protocol == 0.4.0` exactly
-(from `== 0.3.0`; released September 14, 2026). BAP 0.4.0 is additive: the v2 contract-major
-lands beside the byte-frozen v1 profile. The exact dependency change breaks resolution for
-consumers retaining BAP 0.3.x, with zero adapter behavior change. (The protocol's
-0.4.1, a wire-identical tooling and docs patch, arrived with adapter 0.6.3 above.) The four signing APIs, return shapes,
-key-handle contract, telemetry, and produced V1 wire forms are unchanged.
-
-Run `mix deps.get` and confirm your lock contains one BAP 0.4.0 entry. Do not
-override this package back to BAP 0.3.x or retain parallel BAP lines.
-
-## 0.5.0
-
-Resolve `bounded_authority_protocol == 0.3.0` when crossing this release boundary.
-If your application constrains the protocol directly, replace any requirement that
-selects only 0.2.x. Existing standard `dpop+jwt` integrations keep their wire profile.
-
-New capability: `sign_local_loopback_report/3` signs the byte-distinct
-`ba+loopback-proof` profile for canonical `http://127.0.0.1` / `http://[::1]`
-targets with a mandatory nonce. Existing entry points are unaffected; the new function
-uses the same closed `sign_error()` set. Local-loopback HTTP is
-plain HTTP (no TLS, not equivalent to HTTPS); the verifying host owns nonce
-reservation, replay control, and listener-derived target state.
-
-Run `mix deps.get` and confirm your lock contains one BAP 0.3.0 entry. Do not
-override this package back to BAP 0.2.x or retain parallel BAP lines.
-
-## 0.4.0
-
-The protocol dependency now selects `bounded_authority_protocol == 0.2.0`
-exactly. This is a
-pre-1.0 minor release because consumers retaining BAP 0.1.x cannot solve the new
-exact dependency line. The adapter's four signing APIs, return shapes, key-handle
-contract, telemetry, and produced V1 wire forms are unchanged.
-
-Run `mix deps.get` and confirm your lock contains one BAP 0.2.0 entry. Do not
-override this package back to BAP 0.1.x or retain parallel BAP lines.
-
-## 0.2.0
-
-- The protocol dependency moved from a git dependency to the public Hex package
-  (`~> 0.1.1` at the time). Lockfiles that referenced the git remote should
-  `mix deps.get` fresh.
+- **0.10.0:** A handle that presents a weak Ed25519 key gets `{:error, :invalid_key_handle}`. Weak keys
+  are small-order points, non-canonical encodings and values that are not on the curve. Signature
+  checks follow the same strict rule.
+- **0.9.0:** Code that builds a full `BoundedAuthorityProtocol.V1.Bounds` struct needs the
+  `content_bytes` field.
+- **0.7.0:** `sign_report/3` and `sign_local_loopback_report/3` refuse a grant of another
+  contract-major with `{:error, :invalid_report}` before signing.
+- **0.7.0:** P-256 handles return the 65-byte uncompressed public key and a raw 64-byte signature.
+  Convert DER in the handle.
 
 ## Stability contract
 
 These are the public contracts. A breaking change to anything below
 requires a major version:
 
-- The seven contract-major 1 signing functions and their return shapes:
-  `sign_report/3` → `{:ok, %{grant: binary, proof: binary}}`,
-  `sign_local_loopback_report/3` → `{:ok, %{grant: binary, proof: binary}}`,
-  `sign_anchor/3` → `{:ok, %{anchor: binary}}`,
-  `sign_grant/3` → `{:ok, %{grant: binary}}`,
-  `sign_key_transition/3` → `{:ok, %{key_transition: binary}}`,
-  `sign_content_assertion/3` → `{:ok, %{content_assertion: binary}}`,
-  `sign_action_approval/3` → `{:ok, %{record: binary, content_assertion: binary}}`,
-  the six `BoundedAuthorityReportAdapter.V3` functions with the same return shapes as
-  their major-1 namesakes, and their `@spec` input maps (`report()`,
-  `local_loopback_report()`, `anchor_input()`, `grant_input()`, `transition_input()`,
-  `content_assertion_input()` and the options maps).
+- Every `sign_` function of `BoundedAuthorityReportAdapter`, `BoundedAuthorityReportAdapter.V2` and
+  `BoundedAuthorityReportAdapter.V3`, with its input map, options and return shape. The
+  [result table](../topics/reference/errors.md#public-function-result-contracts) and the typespecs
+  state them.
 - `BoundedAuthorityReportAdapter.public_key_thumbprint/1` and its return shape.
-- `BoundedAuthorityReportAdapter.Custody.purpose/1` and the closed purpose set.
-- The closed error sets: `sign_error/0`, `anchor_sign_error/0`, `grant_sign_error/0`,
-  `transition_sign_error/0` and `content_assertion_sign_error/0`, and `V3`'s matching
-  types, including the fixed `{:producer_error, :invalid}` tuple shape (the
-  local-loopback entry point shares `sign_error/0`). Action approvals on both suites use
-  `action_approval_sign_error/0`.
+- `BoundedAuthorityReportAdapter.Custody.purpose/1` and the closed purpose set. A minor release may
+  add a purpose with a new signing function.
+- The closed error set of each function, including the fixed `{:producer_error, :invalid}` tuple.
+  [Errors](../topics/reference/errors.md) lists them.
 - The key-handle behavior requires `key_snapshot/1` and `sign/3`. The adapter
   calls them in the caller's process and the handle owns its timeout.
 - The telemetry surface: the two event names
   (`[:bounded_authority_report_adapter, :sign, :start]` and `[..., :stop]`), their
   measurement keys (`count`, `duration`), the closed metadata (`object` on both,
   `result_class` on `:stop`, and no other key), and `Telemetry.objects/0` and
-  `Telemetry.classes/0`. Adding a metadata key is breaking by definition: the closed shape
-  is the contract. A minor release may add an object with a new signing entry point, or a
-  class with a new error, and says so in the CHANGELOG. Attach a handler to the events. The emitter functions are internal. Any
-  code can call `:telemetry.execute/3` with these event names.
+  `Telemetry.classes/0`. Adding a metadata key is breaking. A minor release may add an object with
+  a new signing entry point, or a class with a new error, and says so in the CHANGELOG. The
+  emitter functions are internal.
 - The doctor's preflight helpers.
   `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/3` and
   `Mix.Tasks.BoundedAuthorityReportAdapter.Doctor.check/4` return a map with exactly two
@@ -331,17 +169,19 @@ Use these conventions to identify signing surfaces and fields.
 - **The package name.** `bounded_authority_report_adapter` signs the objects listed in the
   [signing boundary](../topics/concepts/signing-boundary.md#what-the-adapter-signs).
 - **Contract-majors.** The top-level `BoundedAuthorityReportAdapter` module is the
-  contract-major-1 surface (Ed25519 keys). `BoundedAuthorityReportAdapter.V3` is the
-  contract-major-3 surface (ES256, P-256 keys). This library signs contract-majors 1 and
-  3; there is no `V2` module.
+  contract-major-1 surface (Ed25519 keys). `BoundedAuthorityReportAdapter.V2` is contract-major 2
+  (Ed25519 keys and number limits) and `BoundedAuthorityReportAdapter.V3` is contract-major 3 (ES256,
+  P-256 keys). Functions that belong to one profile, such as `sign_offline_grant/3`, are in the
+  top-level module.
 - **`sign_report/3`.** Takes the holder's report of one request and returns the envelope:
   the grant it was given and the proof it signs. `sign_local_loopback_report/3` is the
   local-loopback profile's sibling.
 - **Input field names.** Inputs the adapter assembles itself use descriptive names
-  (`issued_at`, `not_before`, `expires_at` on a grant). The content-assertion input is the
-  protocol's payload, so its fields keep the protocol's member names (`iat`, `nbf`, `exp`).
+  (`issued_at`, `not_before`, `expires_at` on a grant). The content-assertion, budget and
+  signed-response inputs are the protocol's payloads, so their fields keep the protocol's member
+  names (`iat`, `nbf`, `exp`).
 
-### Reserved break-rights (changes that may land in a MINOR)
+### Changes a minor release may make
 
 The following may change without a major, each announced in the CHANGELOG:
 
@@ -349,12 +189,10 @@ The following may change without a major, each announced in the CHANGELOG:
   that should never have been).
 - Behavior-correcting fixes where the shipped behavior contradicts the documented
   contract.
-- New compiler warnings or dialyzer findings becoming errors (raise your floor, not
-  your lockstep).
+- New compiler warnings or dialyzer findings.
 
-### Frozen regardless
+### Wire formats
 
 The wire formats this library produces are the protocol package's, frozen per its
-contract-major discipline: a proof, grant, anchor, or transition compact signed by
-version N verifies under the protocol's rules for that version's wire profile. This
-library never invents or extends a wire format.
+contract-major discipline. An object signed by one version of this library verifies under the
+protocol's rules for its wire profile. This library never invents or extends a wire format.

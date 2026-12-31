@@ -77,7 +77,7 @@ defmodule BoundedAuthorityReportAdapter.DoctorTaskTest do
   end
 
   test "static preflight reads one snapshot and applies the requested key suite" do
-    for {suite, major, wrong_major} <- [{:ed25519, 1, 3}, {:p256, 3, 1}] do
+    for {suite, major, wrong_major} <- [{:ed25519, 1, 3}, {:ed25519, 2, 3}, {:p256, 3, 2}] do
       valid = store(suite, [:holder_proof, :diagnostic_probe])
 
       assert Doctor.check(VersionedCustodian, valid, false, major) == %{
@@ -140,7 +140,7 @@ defmodule BoundedAuthorityReportAdapter.DoctorTaskTest do
         ":erlang.list_to_pid(" <> inspect(:erlang.pid_to_list(pid), charlists: :as_lists) <> ")"
 
       Doctor.run(["--handle", name, "--ref", pid_literal, "--live"])
-      assert_received {:mix_shell, :info, ["[info] key type: Ed25519 (major-1 surface)"]}
+      assert_received {:mix_shell, :info, ["[info] key type: Ed25519 (majors 1 and 2)"]}
       assert_received {:mix_shell, :info, ["doctor: clean"]}
     after
       Mix.shell(prior)

@@ -1,0 +1,456 @@
+<!-- livebook:{"persist_outputs":true} -->
+
+# Agent Client Protocol
+
+Use this notebook to sign a permission answer, a session start and the agent host's enforcement
+statement, then check each one as the receiver does.
+
+Open this file in [Livebook](https://livebook.dev) and choose **Run all**. Check
+[Compatibility](../../topics/reference/compatibility.md) and allow access to Hex.
+
+```elixir
+Mix.install([{:bounded_authority_report_adapter, "== 2.1.0"}])
+
+"2.1.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
+:installed
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:installed
+```
+
+## Local key custody
+
+This is an actual OTP process holding freshly generated demonstration keys. Handles carry public metadata and opaque process/key references; private bytes never enter an adapter call. It demonstrates callbacks and conversion, not a remote HSM’s security or availability. Every key is discarded when the process stops.
+
+```elixir
+defmodule Demo.Custody do
+  use GenServer
+
+  alias BoundedAuthorityReportAdapter.Custody
+
+  def start_link, do: GenServer.start_link(__MODULE__, %{})
+  def new(pid, suite, key_id, purposes), do: GenServer.call(pid, {:new, suite, key_id, purposes})
+
+  def snapshot(%{custody: pid, reference: reference}),
+    do: GenServer.call(pid, {:snapshot, reference}, 5_000)
+
+  def sign({pid, reference}, purpose, message),
+    do: GenServer.call(pid, {:sign, reference, purpose, message}, 5_000)
+
+  @impl true
+  def init(keys), do: {:ok, keys}
+
+  @impl true
+  def handle_call({:new, suite, key_id, purposes}, _from, keys) do
+    {public, private} =
+      case suite do
+        :ed25519 -> :crypto.generate_key(:eddsa, :ed25519)
+        :p256 -> :crypto.generate_key(:ecdh, :prime256v1)
+      end
+
+    reference = make_ref()
+    key = %{custody: self(), reference: reference, key_id: key_id, public: public}
+    {:reply, key, Map.put(keys, reference, {suite, key_id, public, purposes, private})}
+  end
+
+  def handle_call({:snapshot, reference}, _from, keys) do
+    result =
+      case Map.fetch(keys, reference) do
+        {:ok, {_suite, key_id, public, purposes, _private}} ->
+          {:ok, {key_id, public, purposes, {self(), reference}}}
+
+        :error ->
+          {:error, :unknown_version}
+      end
+
+    {:reply, result, keys}
+  end
+
+  def handle_call({:sign, reference, purpose, message}, _from, keys) do
+    result =
+      with {:ok, {suite, _key_id, _public, allowed, private}} <- Map.fetch(keys, reference),
+           true <- purpose in allowed,
+           {:ok, ^purpose} <- Custody.purpose(message) do
+        {:ok, sign_bytes(suite, message, private)}
+      else
+        _ -> {:error, :purpose_mismatch}
+      end
+
+    {:reply, result, keys}
+  end
+
+  defp sign_bytes(:ed25519, message, private),
+    do: :crypto.sign(:eddsa, :none, message, [private, :ed25519])
+
+  defp sign_bytes(:p256, message, private),
+    do: :crypto.sign(:ecdsa, :sha256, message, [private, :prime256v1])
+end
+
+defmodule Demo.Ed25519Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference), do: Demo.Custody.sign(reference, purpose, message)
+end
+
+defmodule Demo.P256Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @n 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference) do
+    with {:ok, der} <- Demo.Custody.sign(reference, purpose, message),
+         {:ok, <<r::unsigned-big-256, s::unsigned-big-256>>} <-
+           BoundedAuthorityProtocol.Es256.der_to_raw(der) do
+      # Exercise the adapter's normalization with a valid high-S signature.
+      high_s = if s > div(@n, 2), do: s, else: @n - s
+      {:ok, <<r::unsigned-big-256, high_s::unsigned-big-256>>}
+    end
+  end
+end
+
+{:ok, custody} = Demo.Custody.start_link()
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+```elixir
+alias BoundedAuthorityProtocol.ApplicationProfile.PermissionAnswer
+alias BoundedAuthorityProtocol.{SessionBounds, V1, V2}
+alias BoundedAuthorityReportAdapter, as: Adapter
+
+[PermissionAnswer, SessionBounds, V1, V2, Adapter]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  BoundedAuthorityProtocol.ApplicationProfile.PermissionAnswer,
+  BoundedAuthorityProtocol.SessionBounds,
+  BoundedAuthorityProtocol.V1,
+  BoundedAuthorityProtocol.V2,
+  BoundedAuthorityReportAdapter
+]
+```
+
+## The keys and the grant
+
+The grant names the two Agent Client Protocol (ACP) operations that the holder may use.
+
+```elixir
+now = System.system_time(:second)
+
+handle = fn key_id, purposes ->
+  {Demo.Ed25519Handle, Demo.Custody.new(custody, :ed25519, key_id, purposes)}
+end
+
+public_key = fn {_module, key} -> key.public end
+
+historical = fn {_module, key} ->
+  %V1.HistoricalPublicKey{
+    key_id: key.key_id,
+    public_key: key.public,
+    valid_from: now - 3_600,
+    valid_before: now + 86_400
+  }
+end
+
+issuer = handle.("issuer-key-1", [:grant])
+holder = handle.("holder-key-1", [:holder_proof, :permission_answer_proof])
+agent_host = handle.("agent-host-key-1", [:enforcement_acknowledgment])
+
+{:ok, holder_thumbprint} = Adapter.public_key_thumbprint(public_key.(holder))
+
+{:ok, %{grant: grant}} =
+  Adapter.V2.sign_grant(
+    %{
+      issuer: "https://issuer.example",
+      grant_id: "urn:example:grant:agent",
+      audiences: ["https://agent.example"],
+      issued_at: now,
+      not_before: now,
+      expires_at: now + 600,
+      holder_thumbprint: holder_thumbprint,
+      operations: [
+        %V2.Operation{name: "ba.acp.permission.approve", selectors: [:all]},
+        %V2.Operation{name: "ba.acp.session.create", selectors: [:all]}
+      ]
+    },
+    issuer
+  )
+
+{_module, issuer_key} = issuer
+trusted_issuer = %V1.TrustedIssuer{key_id: issuer_key.key_id, public_key: issuer_key.public}
+invocation_id = "4d5e6f70-8192-4c3d-8e4f-5a6b7c8d9e0f"
+
+{:ok, decoded} = V2.decode_grant(grant, %{})
+Enum.map(decoded.operations, & &1.name)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+["ba.acp.permission.approve", "ba.acp.session.create"]
+```
+
+## Answer a permission request
+
+The proof covers the exact pending request and the selected option.
+
+```elixir
+request = %{
+  operation: "write_file",
+  cast_arguments: {:object, [{"path", {:string, "/work/notes.txt"}}]},
+  session_id: "session:example"
+}
+
+{:ok, answer} =
+  Adapter.sign_permission_answer(
+    %{
+      grant_compact: grant,
+      proof_id: "urn:example:proof:permission-1",
+      invocation_id: invocation_id,
+      request: request,
+      selected_option: "allow-once",
+      nonce: "permission-challenge-1"
+    },
+    holder,
+    %{issued_at: now}
+  )
+
+envelope = struct!(PermissionAnswer.Envelope, answer)
+
+expected_answer = %PermissionAnswer.ExpectedAnswer{
+  trusted_issuer: trusted_issuer,
+  issuer: "https://issuer.example",
+  audience: "https://agent.example",
+  invocation_id: invocation_id,
+  request: struct!(PermissionAnswer.Request, request),
+  allowed_options: ["allow-once", "reject-once"],
+  evaluation_time: now,
+  clock_skew: 0,
+  proof_max_age: 60,
+  nonce: {:required, "permission-challenge-1"},
+  bounds: %{}
+}
+
+{:ok, _facts} = PermissionAnswer.check_envelope(envelope, expected_answer)
+PermissionAnswer.check_envelope(%{envelope | selected_option: "reject-once"}, expected_answer)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:error, :invalid}
+```
+
+## Start a session inside signed limits
+
+An issuer signs the limits as a bounds statement. The adapter does not sign that statement, so this
+cell signs it with a temporary key through the protocol package.
+
+```elixir
+{policy_public_key, policy_private_key} = :crypto.generate_key(:eddsa, :ed25519)
+
+policy = %SessionBounds.SandboxBounds{
+  file_system_roots: [%{"path" => "/work", "mode" => "write"}],
+  command_patterns: [],
+  network_destinations: [],
+  publication: nil
+}
+
+{:ok, statement_input} =
+  SessionBounds.bounds_statement_signing_input(
+    %SessionBounds.BoundsStatement{
+      issuer_key_id: "policy-key-1",
+      issuer: "https://issuer.example",
+      audience: "https://agent.example",
+      build_identity: "blueprint:example",
+      nonce: "session-challenge-1",
+      issued_at: now,
+      not_before: now,
+      expires_at: now + 600,
+      decision_id: "urn:example:decision:1",
+      sandbox_bounds: policy
+    },
+    %{}
+  )
+
+statement_signature =
+  :crypto.sign(:eddsa, :none, statement_input.message, [policy_private_key, :ed25519])
+
+{:ok, statement} =
+  SessionBounds.assemble_bounds_statement(statement_input, statement_signature, %{})
+
+{:ok, bounds_digest} = SessionBounds.bounds_digest(policy, %{})
+statement_digest = :crypto.hash(:sha256, statement)
+
+statement_context = %SessionBounds.ExpectedBoundsStatement{
+  trusted_issuer: %V1.HistoricalPublicKey{
+    key_id: "policy-key-1",
+    public_key: policy_public_key,
+    valid_from: now - 60,
+    valid_before: now + 3_600
+  },
+  issuer: "https://issuer.example",
+  audience: "https://agent.example",
+  build_identity: "blueprint:example",
+  nonce: "session-challenge-1",
+  decision_id: "urn:example:decision:1",
+  evaluation_time: now,
+  clock_skew: 0,
+  seen_nonces: [],
+  bounds: %{}
+}
+
+{:ok, _facts} = SessionBounds.check_bounds_statement(statement, statement_context)
+{byte_size(bounds_digest), byte_size(statement_digest)}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{32, 32}
+```
+
+The holder signs the settings that the session will start with.
+
+```elixir
+session_settings = %{
+  working_directory: "/work",
+  roots: [%{"path" => "/work", "mode" => "write"}],
+  tool_servers: []
+}
+
+{:ok, session} =
+  Adapter.sign_session_proof(
+    Map.merge(session_settings, %{
+      grant_compact: grant,
+      invocation_id: invocation_id,
+      target_uri: "https://agent.example/acp",
+      bounds_digest: bounds_digest,
+      statement_digest: statement_digest,
+      nonce: "session-challenge-1"
+    }),
+    holder,
+    %{issued_at: now}
+  )
+
+intent =
+  struct!(
+    SessionBounds.SessionIntent,
+    Map.merge(session_settings, %{
+      bounds_digest: bounds_digest,
+      statement_digest: statement_digest
+    })
+  )
+
+expected_session = %SessionBounds.ExpectedSession{
+  trusted_issuer: trusted_issuer,
+  issuer: "https://issuer.example",
+  audience: "https://agent.example",
+  target_uri: "https://agent.example/acp",
+  invocation_id: invocation_id,
+  proof_max_age: 60,
+  intent: intent,
+  bounds_statement: statement,
+  statement_context: statement_context
+}
+
+session_credentials = %V1.Credentials{grant: session.grant, proof: session.proof}
+{:ok, _facts} = SessionBounds.check_session_proof(session_credentials, expected_session)
+
+SessionBounds.check_session_proof(session_credentials, %{
+  expected_session
+  | intent: %{intent | working_directory: "/home"}
+})
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:error, :invalid}
+```
+
+## State how the limits are enforced
+
+The agent host applies the limits first. Then it signs one mechanism for each part of the policy.
+
+```elixir
+{:ok, %{enforcement_acknowledgment: acknowledgment}} =
+  Adapter.sign_enforcement_acknowledgment(
+    %{
+      bounds_digest: bounds_digest,
+      statement_digest: statement_digest,
+      invocation_id: invocation_id,
+      session_id: "session:example",
+      mechanisms: [
+        %{"member" => "/file_system_roots", "mechanism" => "filesystem-mediation"},
+        %{"member" => "/file_system_roots/0", "mechanism" => "filesystem-mediation"},
+        %{"member" => "/command_patterns", "mechanism" => "deny-all"},
+        %{"member" => "/network_destinations", "mechanism" => "deny-all"},
+        %{"member" => "/publication", "mechanism" => "deny-all"}
+      ]
+    },
+    agent_host,
+    %{issued_at: now}
+  )
+
+expected_acknowledgment = %SessionBounds.ExpectedAcknowledgment{
+  trusted_host: historical.(agent_host),
+  invocation_id: invocation_id,
+  session_id: "session:example",
+  bounds_statement: statement,
+  statement_context: statement_context,
+  session_context: struct!(SessionBounds.SessionContext, Map.put(session_settings, :bounds, %{}))
+}
+
+{:ok, _facts} =
+  SessionBounds.check_enforcement_acknowledgment(acknowledgment, expected_acknowledgment)
+
+SessionBounds.check_enforcement_acknowledgment(acknowledgment, %{
+  expected_acknowledgment
+  | session_id: "session:other"
+})
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:error, :invalid}
+```
+
+The signature shows that the host made the statement. It does not show that the sandbox works.
+
+## Clean up
+
+```elixir
+:ok = GenServer.stop(custody)
+false = Process.alive?(custody)
+:clean
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:clean
+```
+
+Continue with [the how-to guide](../../how-to/sign-agent-client-protocol.md) and
+[key custody](../../topics/concepts/key-custody.md).

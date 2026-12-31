@@ -3,14 +3,11 @@ defmodule BoundedAuthorityReportAdapter.TelemetryTest do
   The telemetry surface suite: the closed event pair, the value-free metadata
   invariant (exact-key assertions + the shape validator's refusal), the
   full class × object coverage driven through the REAL signing entry points,
-  and the documentation/topics/reference/telemetry.md table parity (the acceptance tie).
+  and the documentation/topics/reference/telemetry.md table parity.
 
-  The value-free tripwire (the ticket's named mutation) is a SLICE red-proof,
-  quoted in the closeout rather than shipped: planting a value-carrying key
-  into the emitter's metadata makes the validator refuse the emission: the
-  stop event vanishes and every shape assertion here reds. What ships is the
-  mechanical half: exact-key assertions on real emissions + the validator's
-  refusal tests below.
+  A value-carrying key in the emitter's metadata makes the validator refuse the emission,
+  so the stop event disappears. The exact-key assertions on real emissions and the refusal
+  tests below cover that.
   """
 
   # async: false: the capture handler observes EVERY emission in the VM, so
@@ -102,9 +99,9 @@ defmodule BoundedAuthorityReportAdapter.TelemetryTest do
   defp anchor_input do
     %{
       anchor_id: "urn:example:anchor:telemetry-001",
-      chain_id: "urn:example:chain:ra4",
+      chain_id: "urn:example:chain:test",
       sequence: 1,
-      chain_hash: :crypto.hash(:sha256, "ra4-test-chain")
+      chain_hash: :crypto.hash(:sha256, "test-chain")
     }
   end
 
@@ -239,6 +236,45 @@ defmodule BoundedAuthorityReportAdapter.TelemetryTest do
            holder_handle(),
            %{issued_at: @now - 50}
          )
+       end},
+      {:signed_response,
+       fn ->
+         BoundedAuthorityReportAdapter.sign_signed_response(
+           %{
+             iss: "urn:example:responder",
+             aud: "urn:example:requester",
+             iat: @now,
+             status: 200,
+             request_digest: :crypto.hash(:sha256, "request"),
+             content: "body",
+             context_digest: :crypto.hash(:sha256, "context"),
+             provenance: []
+           },
+           holder_handle(),
+           %{}
+         )
+       end},
+      {:budget_window,
+       fn ->
+         BoundedAuthorityReportAdapter.sign_budget_window(
+           %{
+             jti: "urn:example:budget-window:telemetry",
+             iss: "https://issuer.example.test",
+             aud: "urn:example:acceptor",
+             budget: "urn:example:budget",
+             unit: "USD",
+             grant_digest: :crypto.hash(:sha256, "grant"),
+             allot: 100,
+             seq: 1,
+             window_start: @now,
+             window_end: @now + 86_400,
+             iat: @now,
+             nbf: @now,
+             exp: @now + 3600
+           },
+           issuer_handle(),
+           %{}
+         )
        end}
     ]
 
@@ -257,6 +293,80 @@ defmodule BoundedAuthorityReportAdapter.TelemetryTest do
                _ -> false
              end),
              "no :ok :stop emission for #{object}"
+    end
+  end
+
+  test "artifact receipt and grant signers emit their own object atoms" do
+    c = BoundedAuthorityReportAdapter.AcpFixtures.new(&start_supervised!/1)
+
+    input = %{
+      grant_compact: c.grant,
+      invocation_id: BoundedAuthorityReportAdapter.AcpFixtures.invocation(),
+      operation: "record",
+      query: BoundedAuthorityReportAdapter.AcpFixtures.query()
+    }
+
+    {_unsigned, receipt, _commitment} =
+      BoundedAuthorityReportAdapter.TerminalReceiptFixtures.unsigned()
+
+    handle = {BoundedAuthorityReportAdapter.AcpTestHandle, c.holder}
+
+    receipt_key =
+      start_supervised!(
+        {BoundedAuthorityReportAdapter.AcpTestHandle,
+         {[:federation_envelope], "receipt", :ed25519}}
+      )
+
+    receipt_handle = {BoundedAuthorityReportAdapter.AcpTestHandle, receipt_key}
+
+    child = BoundedAuthorityReportAdapter.GrantSiblingFixtures.delegated(c, &start_supervised!/1)
+
+    offline =
+      Map.put(c.grant_input, :limits, BoundedAuthorityReportAdapter.GrantSiblingFixtures.limits())
+
+    budget = %{
+      jti: "urn:example:budget:telemetry",
+      iss: c.grant_input.issuer,
+      aud: hd(c.grant_input.audiences),
+      grant_digest: :crypto.hash(:sha256, c.grant),
+      currency: "USD",
+      cap: 100,
+      spent: 25,
+      seq: 1,
+      window_start: 130,
+      window_end: 180,
+      iat: 140
+    }
+
+    issuer = {BoundedAuthorityReportAdapter.AcpTestHandle, c.issuer}
+
+    calls = [
+      offline_grant: fn -> BoundedAuthorityReportAdapter.sign_offline_grant(offline, issuer) end,
+      budget_assertion: fn ->
+        BoundedAuthorityReportAdapter.sign_budget_assertion(budget, issuer)
+      end,
+      delegated_grant: fn ->
+        BoundedAuthorityReportAdapter.sign_delegated_grant(child.input, handle)
+      end,
+      query_projection: fn ->
+        BoundedAuthorityReportAdapter.sign_query_projection(input, handle, issued_at: 150)
+      end,
+      terminal_receipt: fn ->
+        BoundedAuthorityReportAdapter.sign_terminal_receipt(receipt, receipt_handle,
+          issued_at: 150
+        )
+      end
+    ]
+
+    for {object, call} <- calls do
+      {result, events} = capture_events(call)
+      ok = match?({:ok, _}, result)
+      assert ok
+
+      assert Enum.map(events, fn {_, _, metadata} -> metadata end) == [
+               %{object: object},
+               %{object: object, result_class: :ok}
+             ]
     end
   end
 
@@ -291,16 +401,7 @@ defmodule BoundedAuthorityReportAdapter.TelemetryTest do
     assert events == []
   end
 
-  # --- the value-free invariant is mechanical -----------------------------------
-
-  # The value-free TRIPWIRE is a slice red-proof, not a shipped test: planting a
-  # value-carrying key (e.g. key_id) INSIDE the emitter makes the validator
-  # refuse the emission: the :stop event vanishes and every shape assertion
-  # above reds. The demonstration is quoted in the slice's closeout. What ships
-  # is the mechanical half: the module's own API cannot express an off-shape
-  # emission (covered by the exact-key assertions above + the refusals above).
-
-  # --- docs parity (the acceptance tie) ---------------------------------------------
+  # --- docs parity ---------------------------------------------
 
   test "the telemetry reference enumerates exactly the emitter's classes and objects" do
     doc = File.read!("documentation/topics/reference/telemetry.md")

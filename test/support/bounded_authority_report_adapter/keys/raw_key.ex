@@ -9,7 +9,7 @@ defmodule BoundedAuthorityReportAdapter.Keys.RawKey do
   alias BoundedAuthorityReportAdapter.Custody
   alias BoundedAuthorityReportAdapter.TestKeys
 
-  @purposes [:holder_proof, :loopback_proof, :chain_anchor, :key_transition]
+  @purposes [:holder_proof, :loopback_proof, :chain_anchor, :key_transition, :signed_response]
 
   @impl true
   def key_snapshot({public_key, _private_key} = keypair),

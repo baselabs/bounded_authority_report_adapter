@@ -8,10 +8,10 @@ defmodule EdgeAgent.LocalLoopbackTest do
        `EdgeAgent.run_local_loopback/1` reserves the listener's challenge,
        signs via `sign_local_loopback_report/3`, and POSTs through Req; the
        receiver verifies via the profile's `check_envelope` against the target
-       DERIVED from its own bound listener → `200`.
+       DERIVED from its own bound listener and returns `200`.
     2. **IPv6 happy path**: the same flow against a listener bound to
-       `{0, 0, 0, 0, 0, 0, 0, 1}` (canonical `http://[::1]:PORT/report`) →
-       `200`.
+       `{0, 0, 0, 0, 0, 0, 0, 1}` (canonical `http://[::1]:PORT/report`)
+       returns `200`.
     3. **Cross-profile rejection**: a STANDARD `dpop+jwt` proof presenting a
        properly reserved challenge is still rejected by the loopback receiver
        (`401`, the typ gate); a loopback proof is rejected by the STANDARD

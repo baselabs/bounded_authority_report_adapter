@@ -10,7 +10,7 @@ defmodule BoundedAuthorityReportAdapter.LivebookWalkthroughTest do
     root = Path.expand("../..", __DIR__)
     version = Mix.Project.config()[:version]
     paths = NotebookSupport.registry!(root)
-    assert length(paths) == 7
+    assert length(paths) == 10
 
     calls =
       for path <- paths,
@@ -49,7 +49,11 @@ defmodule BoundedAuthorityReportAdapter.LivebookWalkthroughTest do
       assert source =~ ":clean"
     end
 
-    for module <- [BoundedAuthorityReportAdapter, BoundedAuthorityReportAdapter.V3],
+    for module <- [
+          BoundedAuthorityReportAdapter,
+          BoundedAuthorityReportAdapter.V2,
+          BoundedAuthorityReportAdapter.V3
+        ],
         {function, 3} <- module.__info__(:functions),
         String.starts_with?(Atom.to_string(function), "sign_") do
       assert MapSet.member?(calls, {module, function}),

@@ -70,5 +70,7 @@ transition_facts.verification
 ```
 
 After the switch, the retiring key signs nothing more: retire it in your key store, and keep
-its public key and validity window where verifiers of older objects can find it. The
-`V3` surface has the same `sign_key_transition/3` for P-256 keys.
+its public key and validity window where verifiers of older objects can find it.
+
+`BoundedAuthorityReportAdapter.V2` and `BoundedAuthorityReportAdapter.V3` have the same
+`sign_anchor/3` and `sign_key_transition/3` for their contract-majors.

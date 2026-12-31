@@ -26,8 +26,9 @@ and [Getting started](documentation/tutorials/getting-started.md) for a runnable
    invocation IDs atomically before an effect. Executing immediately after
    `{:ok, facts}` skips those checks. See
    [Framework integration](documentation/how-to/framework-integration.md).
-6. Select the signature suite and profile explicitly. Use `BoundedAuthorityReportAdapter.V3`
-   for ES256 and `sign_local_loopback_report/3` for an Ed25519 development listener.
+6. Select the contract major and profile explicitly. Use `BoundedAuthorityReportAdapter.V2`
+   for Ed25519 grants that limit a number, `BoundedAuthorityReportAdapter.V3` for ES256 and
+   `sign_local_loopback_report/3` for an Ed25519 development listener.
    Supply a literal loopback target and listener-issued nonce. Routing a proof by an
    untrusted request header lets the sender choose the verifier.
 7. Sign approvals through `sign_action_approval/3`. The host supplies approval
@@ -35,13 +36,22 @@ and [Getting started](documentation/tutorials/getting-started.md) for a runnable
    profile to `sign_content_assertion/3` returns `:invalid_content_assertion`. For a general
    assertion, supply exact content digests and the context and lineage checked by the relying
    service. See [Content assertions](documentation/topics/concepts/content-assertions.md).
-8. Keep failures and telemetry value-free. Alert on the stop event with
+8. Keep state in the host. `sign_offline_grant/3`, `sign_budget_assertion/3` and
+   `sign_budget_window/3` sign limits and count nothing. Raise the budget sequence in the
+   issuer's ledger, and reserve offline uses in durable storage at the accepting host. Give
+   responders and agent hosts their own keys. See
+   [Offline use, delegation and budgets](documentation/how-to/offline-delegation-and-budgets.md).
+9. Verify each profile with its own function. Checking a session proof with
+   `BoundedAuthorityProtocol.V2.check_envelope/2` skips the bounds statement. Use
+   `BoundedAuthorityProtocol.SessionBounds.check_session_proof/2`. See
+   [Sign for the Agent Client Protocol](documentation/how-to/sign-agent-client-protocol.md).
+10. Keep failures and telemetry value-free. Alert on the stop event with
    `result_class: :signing_failed`. Logging key IDs, messages, inputs or handle
    references exposes those values. See [Errors](documentation/topics/reference/errors.md)
    and [Signing telemetry](documentation/topics/reference/telemetry.md).
-9. Use a caller-owned production handle. Check the deployed handle with the
+11. Use a caller-owned production handle. Check the deployed handle with the
    [doctor](documentation/how-to/operations.md#deploy-and-preflight).
    Using an in-memory demonstration handle puts private keys in the application process.
-10. Review the protocol changelog before changing your application's lockfile. Require a
+12. Review the protocol changelog before changing your application's lockfile. Require a
     release in the supported range and run integration checks. Treating another package's
     release checks as evidence for your own deployment leaves its boundary untested.

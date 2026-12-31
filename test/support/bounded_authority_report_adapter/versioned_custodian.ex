@@ -6,7 +6,9 @@ defmodule BoundedAuthorityReportAdapter.VersionedCustodian do
   alias BoundedAuthorityReportAdapter.TestKeys
 
   @purposes ~w(holder_proof loopback_proof grant chain_anchor key_transition content_assertion
-    action_approval diagnostic_probe)a
+    action_approval offline_grant delegated_grant budget_window budget_assertion
+    signed_response artifact_proof permission_answer_proof enforcement_acknowledgment
+    federation_envelope diagnostic_probe)a
 
   def purposes, do: @purposes
 

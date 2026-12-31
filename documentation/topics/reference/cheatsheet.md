@@ -9,6 +9,14 @@ for a task.
 | Sign issuer grant | `BoundedAuthorityReportAdapter.sign_grant/3`; the snapshot allows `:grant`. |
 | Sign anchor / rotation | `sign_anchor/3` / `sign_key_transition/3`; immutable `key_snapshot/1`. |
 | Sign content | `sign_content_assertion/3`; exact content digest, explicit profile and lineage. |
+| Limit a number in a grant | `BoundedAuthorityReportAdapter.V2.sign_grant/3` with `:lte` or `:gte`; sign requests with `V2.sign_report/3`. |
+| Allow offline use | `sign_offline_grant/3`; the accepting host counts uses. |
+| Pass on part of a grant | `sign_delegated_grant/3` with the parent holder's handle. |
+| State spending limits | `sign_budget_assertion/3` or `sign_budget_window/3`; the issuer keeps the ledger. |
+| Sign a file or a query | `sign_detached_artifact/3` or `sign_query_projection/3`. |
+| Sign a response | `sign_signed_response/3` with the responder's own key. |
+| Sign for the Agent Client Protocol | `sign_permission_answer/3`, `sign_session_proof/3`, `sign_enforcement_acknowledgment/3`. |
+| Close a delegated task | `sign_terminal_receipt/3`; the host owns the task's state. |
 | Use ES256 | Explicit `BoundedAuthorityReportAdapter.V3` module; raw 64-byte signature. |
 | Use loopback | Explicit `sign_local_loopback_report/3`; mandatory server challenge. |
 | Compute thumbprint | `public_key_thumbprint/1` returns `{:ok, <<_::256>>}` or `{:error, :invalid}`. |

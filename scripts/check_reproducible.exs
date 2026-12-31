@@ -1,21 +1,14 @@
-# Release-candidate reproducibility gate (adapted from the BAP sibling's
-# check_release_candidate.exs, read first-hand).
+# Release-candidate reproducibility check.
 #
-# Builds the unpublished candidate archive TWICE, each in a fresh COPY of the
-# source tree under a temp dir, and asserts the two archives are byte-identical
-# (SHA-256 equal). Two independently-built archives: never a shared-cache
-# self-comparison. Cache isolation: each copy gets its own deps.get +
-# hex.build; the developer's _build/deps are never mutated (copies removed in
-# after).
+# Builds the unpublished candidate archive twice, each in a fresh copy of the source tree
+# under a temporary directory, and asserts that the two archives are byte-identical
+# (SHA-256 equal). Each copy runs its own deps.get and hex.build, so the developer's _build
+# and deps are never changed. The copies are removed afterwards.
 #
-# Honest scope: hex.build packages SOURCE files (the files: list), not
-# compiled BEAMs, and Hex normalizes tar mtimes to epoch: the gate's value is
-# REGRESSION DETECTION: it catches the moment a change introduces a
-# non-deterministic packaged input (a generated file embedding a path or
-# timestamp, a dep writing into a packaged dir, a per-build metadata field).
-# A tamper that changes a packaged source file between the two builds is
-# proven to red the gate (the slice's red-capable proof, quoted in the
-# ticket closeout).
+# hex.build packages source files, not compiled BEAMs, and Hex normalizes tar mtimes. The
+# check therefore catches a change that adds a non-deterministic packaged input: a generated
+# file with a path or timestamp, a dependency writing into a packaged directory, or a
+# per-build metadata field.
 
 defmodule BoundedAuthorityReportAdapter.ReproducibleCheck do
   @moduledoc false

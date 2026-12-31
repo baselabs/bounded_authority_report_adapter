@@ -46,10 +46,20 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsHandle do
   def key_snapshot(%{key_id: key_id, public: public, role: role} = reference),
     do: {:ok, {key_id, public, purposes(role), reference}}
 
-  defp purposes(:issuer), do: [:grant]
+  defp purposes(:issuer), do: [:grant, :offline_grant, :budget_window, :budget_assertion]
 
   defp purposes(:holder),
-    do: [:holder_proof, :loopback_proof, :chain_anchor, :key_transition, :content_assertion]
+    do: [
+      :holder_proof,
+      :loopback_proof,
+      :chain_anchor,
+      :key_transition,
+      :content_assertion,
+      :signed_response,
+      :artifact_proof,
+      :delegated_grant,
+      :federation_envelope
+    ]
 end
 
 defmodule BoundedAuthorityReportAdapter.RefusalProbeHandle do
@@ -84,9 +94,11 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
   # seed (printed as "Running ExUnit with seed: N"); a failure message repeats it, so
   # `mix test --seed N` reproduces the failing case.
 
+  alias BoundedAuthorityProtocol.BudgetWindow
   alias BoundedAuthorityProtocol.ContentAssertion
   alias BoundedAuthorityProtocol.RoleAttestation
   alias BoundedAuthorityProtocol.V1
+  alias BoundedAuthorityProtocol.V2, as: ProtocolV2
   alias BoundedAuthorityProtocol.V3, as: ProtocolV3
   alias BoundedAuthorityReportAdapter, as: Adapter
   alias BoundedAuthorityReportAdapter.KeywordOptionsHandle, as: Handle
@@ -94,6 +106,13 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
 
   @now 1_750_000_000
   @iterations 30
+  @report_signers [
+    "sign_report",
+    "sign_local_loopback_report",
+    "sign_query_projection",
+    "V2.sign_report",
+    "V3.sign_report"
+  ]
 
   setup_all do
     key = fn suite, key_id, role, seed ->
@@ -119,9 +138,11 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     # Built once: the grant expiry reads the clock, so two calls compared for equality must
     # sign the same input.
     grant_input = grant_input(keys.holder, V1.Operation)
+    range_input = grant_input(keys.holder, ProtocolV2.Operation)
     ec_grant_input = grant_input(keys.ec_holder, ProtocolV3.Operation)
 
     {:ok, %{grant: grant}} = Adapter.sign_grant(grant_input, {Handle, keys.issuer})
+    {:ok, %{grant: range_grant}} = Adapter.V2.sign_grant(range_input, {Handle, keys.issuer})
     {:ok, %{grant: ec_grant}} = V3.sign_grant(ec_grant_input, {Handle, keys.ec_issuer})
 
     %{
@@ -129,6 +150,8 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
       grant: grant,
       ec_grant: ec_grant,
       grant_input: grant_input,
+      range_grant: range_grant,
+      range_input: range_input,
       ec_grant_input: ec_grant_input
     }
   end
@@ -209,7 +232,9 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
       {"sign_report", [issue_at: @now]},
       {"V3.sign_report", %{issue_at: @now}},
       {"sign_anchor", [anchord_at: @now]},
-      {"sign_content_assertion", [bound: %{}]}
+      {"sign_content_assertion", [bound: %{}]},
+      {"sign_signed_response", [bounds_: %{}]},
+      {"sign_budget_window", [role_attestaton: %{}]}
     ]
 
     for {name, opts} <- cases do
@@ -235,7 +260,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     probe = {BoundedAuthorityReportAdapter.RefusalProbeHandle, :ref}
 
     cases =
-      for name <- ["sign_report", "sign_local_loopback_report", "V3.sign_report"],
+      for name <- @report_signers,
           opts <- [
             [proof_id: nil],
             [proof_id: false],
@@ -249,7 +274,7 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
 
     cases =
       cases ++
-        for name <- ["sign_anchor", "V3.sign_anchor"],
+        for name <- ["sign_anchor", "V2.sign_anchor", "V3.sign_anchor"],
             opts <- [[anchored_at: nil], [anchored_at: 1.5], [bounds: "max"]],
             do: {name, opts}
 
@@ -322,6 +347,15 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     end
   end
 
+  test "every bounded signer rejects an insufficient compact bound in both option forms",
+       context do
+    for {name, call, _input_error} <- entry_points(context),
+        name != "sign_terminal_receipt",
+        options <- [%{bounds: %{compact_bytes: 64}}, [bounds: [compact_bytes: 64]]] do
+      assert call.(options) == {:error, {:producer_error, :invalid}}, name
+    end
+  end
+
   test "map and keyword options produce byte-identical results (property)", context do
     for {name, call, _input_error} <- entry_points(context) do
       results =
@@ -356,6 +390,39 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     entry_point_calls(context, assertion, holder, ec_holder, issuer, ec_issuer)
   end
 
+  defp budget_window(grant) do
+    {:ok, grant_digest} = BudgetWindow.V1.grant_digest(grant, %{})
+
+    %{
+      jti: "urn:example:budget-window:1",
+      iss: "https://issuer.example",
+      aud: "urn:example:acceptor",
+      budget: "urn:example:budget",
+      unit: "USD",
+      grant_digest: grant_digest,
+      allot: 100,
+      seq: 1,
+      window_start: @now,
+      window_end: @now + 86_400,
+      iat: @now,
+      nbf: @now,
+      exp: @now + 3600
+    }
+  end
+
+  defp response do
+    %{
+      iss: "urn:example:responder",
+      aud: "urn:example:requester",
+      iat: @now,
+      status: 200,
+      request_digest: :crypto.hash(:sha256, "request"),
+      content: "response body",
+      context_digest: :crypto.hash(:sha256, "context"),
+      provenance: ["responder/1"]
+    }
+  end
+
   defp assertion do
     {:ok, content_digest} = ContentAssertion.V1.content_digest("survey data", %{})
 
@@ -377,8 +444,75 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
 
   defp entry_point_calls(context, assertion, holder, ec_holder, issuer, ec_issuer) do
     %{keys: keys, grant: grant, ec_grant: ec_grant} = context
+    %{range_grant: range_grant, range_input: range_input} = context
+
+    offline =
+      Map.put(range_input, :limits, %BoundedAuthorityProtocol.OfflineGrant.Limits{
+        count: 10,
+        currency: "USD",
+        value: 100,
+        window_end: @now + 1800,
+        freshness: 60
+      })
+
+    budget_assertion = %{
+      jti: "urn:example:budget:options",
+      iss: range_input.issuer,
+      aud: hd(range_input.audiences),
+      grant_digest: :crypto.hash(:sha256, range_grant),
+      currency: "USD",
+      cap: 100,
+      spent: 25,
+      seq: 1,
+      window_start: @now,
+      window_end: @now + 1800,
+      iat: @now
+    }
+
+    delegated =
+      Map.merge(range_input, %{
+        parent_compact: range_grant,
+        grant_id: "urn:example:child:options",
+        depth: 1,
+        offline: nil
+      })
+
+    query = %{
+      grant_compact: range_grant,
+      invocation_id: report(grant, "https://api.example/x").invocation_id,
+      operation: "run_job",
+      query: BoundedAuthorityReportAdapter.AcpFixtures.query()
+    }
 
     [
+      {"sign_offline_grant", &Adapter.sign_offline_grant(offline, issuer, &1), :invalid_grant},
+      {"sign_budget_assertion", &Adapter.sign_budget_assertion(budget_assertion, issuer, &1),
+       :invalid_budget_assertion},
+      {"sign_delegated_grant", &Adapter.sign_delegated_grant(delegated, holder, &1),
+       :invalid_grant},
+      {"sign_terminal_receipt",
+       &Adapter.sign_terminal_receipt(
+         %{
+           content_digest:
+             "sha-256:" <> Base.url_encode64(:crypto.hash(:sha256, "terminal"), padding: false)
+         },
+         holder,
+         &1
+       ), :invalid_terminal_receipt},
+      {"sign_query_projection", &Adapter.sign_query_projection(query, holder, &1),
+       :invalid_report},
+      {"sign_signed_response", &Adapter.sign_signed_response(response(), holder, &1),
+       :invalid_signed_response},
+      {"sign_budget_window", &Adapter.sign_budget_window(budget_window(grant), issuer, &1),
+       :invalid_budget_window},
+      {"V2.sign_report",
+       &Adapter.V2.sign_report(report(range_grant, "https://api.example/x"), holder, &1),
+       :invalid_report},
+      {"V2.sign_grant", &Adapter.V2.sign_grant(range_input, issuer, &1), :invalid_grant},
+      {"V2.sign_anchor", &Adapter.V2.sign_anchor(anchor_input(), holder, &1), :invalid_anchor},
+      {"V2.sign_key_transition",
+       &Adapter.V2.sign_key_transition(transition_input(keys.next), holder, &1),
+       :invalid_transition},
       {"sign_report", &Adapter.sign_report(report(grant, "https://api.example/x"), holder, &1),
        :invalid_report},
       {"sign_local_loopback_report",
@@ -475,16 +609,26 @@ defmodule BoundedAuthorityReportAdapter.KeywordOptionsTest do
     maybe = fn option -> if :rand.uniform(2) == 1, do: [option], else: [] end
 
     case name do
-      report when report in ["sign_report", "sign_local_loopback_report", "V3.sign_report"] ->
+      "sign_terminal_receipt" ->
+        [issued_at: @now - :rand.uniform(200)]
+
+      report when report in @report_signers ->
         [
           issued_at: @now - :rand.uniform(200),
           proof_id: "urn:example:proof:#{iteration}-#{:rand.uniform(1_000_000)}"
         ] ++ maybe.({:bounds, bounds})
 
-      anchor when anchor in ["sign_anchor", "V3.sign_anchor"] ->
+      anchor when anchor in ["sign_anchor", "V2.sign_anchor", "V3.sign_anchor"] ->
         [anchored_at: @now - :rand.uniform(200)] ++ maybe.({:bounds, bounds})
 
-      "sign_grant" ->
+      issuer
+      when issuer in [
+             "sign_grant",
+             "sign_offline_grant",
+             "sign_budget_assertion",
+             "sign_budget_window",
+             "V2.sign_grant"
+           ] ->
         role = Enum.random(["issuer", "holder"])
         maybe.({:bounds, bounds}) ++ maybe.({:role_attestation, attestation(keys, role)})
 

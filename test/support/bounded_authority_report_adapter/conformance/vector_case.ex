@@ -1,13 +1,13 @@
 defmodule BoundedAuthorityReportAdapter.Conformance.VectorCase do
   @moduledoc """
-  TEST-ONLY loader + builder for RA2's conformance round-trip harness.
+  TEST-ONLY loader + builder for the conformance round-trip suite.
 
   Loads BAP's published `grant-holder-proof.json` vector (at the pinned dep ref)
   once, decodes it, and builds the `ExpectedRequest` (bars i / iii / iv) /
   `ExpectedGrant` (bar i-grant) / `TrustedIssuer` structs BAP's
   `check_envelope/2` + `verify_grant/3` consume.
 
-  ## The three non-obvious pieces (design §1.6: all first-hand verified)
+  ## Three details
 
     * **(A) Typed-tuple translation.** `cast_arguments` MUST be BAP's tagged
       `Json.value()` form, not a raw map. The vector carries the typed form as a
@@ -30,8 +30,6 @@ defmodule BoundedAuthorityReportAdapter.Conformance.VectorCase do
   alias BoundedAuthorityProtocol.V1
   alias BoundedAuthorityProtocol.V1.{ExpectedGrant, ExpectedRequest, TrustedIssuer}
 
-  # The typed-tuple translator lives in a sibling test-support module
-  # (design §1.6 A). Same `Conformance` namespace, so the alias is explicit.
   alias BoundedAuthorityReportAdapter.Conformance.Tag
 
   @vector_path Path.join([
@@ -48,7 +46,7 @@ defmodule BoundedAuthorityReportAdapter.Conformance.VectorCase do
   # in-place edit to the dep's grant-holder-proof.json would NOT recompile this
   # module, so the harness could silently certify a stale copy of the oracle
   # (a dep REF bump forces a full recompile, so the practical window is a
-  # locally-patched dep: but the binding closes it anyway). Cross-vendor note.
+  # locally-patched dep: but the binding closes it anyway).
   @external_resource @vector_path
 
   @vector File.read!(@vector_path) |> :json.decode()
@@ -67,8 +65,7 @@ defmodule BoundedAuthorityReportAdapter.Conformance.VectorCase do
   `public_keys.issuer.raw_base64url` (the signer's own published key). The two
   match in the published vector, but sourcing from the expected_context means
   a hypothetical signer-key/context-key mismatch fails the trust-anchor check
-  rather than silently verifying against the signer key (cross-vendor CV-trust
-  finding).
+  rather than silently verifying against the signer key.
   """
   def issuer_public_key do
     Base.url_decode64!(
@@ -104,10 +101,10 @@ defmodule BoundedAuthorityReportAdapter.Conformance.VectorCase do
     * derives `cast_arguments` from the case's OWN `typed_cast_arguments` when
       present (selector_denied carries a distinct `ba_req`), else from the
       top-level `request.typed_cast_arguments`;
-    * derives `nonce` PER CASE (design §1.6 C): if the case's proof payload has
+    * derives `nonce` PER CASE: if the case's proof payload has
       a `"nonce"` key, `{:required, that_nonce}`; otherwise `:not_required`
       (the shared `expected_context.nonce` would red `nonce_absent`);
-    * synthesizes `bounds: V1.Bounds.maximum/0` (design §1.6 B);
+    * synthesizes `bounds: V1.Bounds.maximum/0`;
     * carries the shared expected_context's request fields.
   """
   def expected_request(case)
@@ -164,7 +161,7 @@ defmodule BoundedAuthorityReportAdapter.Conformance.VectorCase do
     }
   end
 
-  # Per-case nonce derivation (design §1.6 C; cross-vendor CV-nonce fix). The
+  # Per-case nonce derivation. The
   # nonce EXPECTATION must come from the authoritative expected_context, NOT
   # from the proof under test: deriving it from the proof payload makes BAP's
   # nonce_matches?/2 compare the proof's nonce against itself (a tautology that

@@ -1,8 +1,8 @@
 defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
   @moduledoc """
-  RA2: the conformance round-trip harness. Makes BAP's published
+  The conformance round-trip suite. Makes BAP's published
   `grant-holder-proof.json` vector the oracle for the adapter's envelope
-  contract (ROADMAP RA2). Bars (design §1):
+  contract. Bars:
 
     * **(i)** published ENVELOPE cases verify via `check_envelope/2` matching
       each declared `expected_verdict`.
@@ -14,13 +14,11 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
     * **(iv)** defect-injection non-vacuity: a bad-signature or tampered-body
       envelope goes RED (proven RED-first).
 
-  ## The honest boundary (design §1.1)
+  ## What is not covered
 
-  The handoff's "bar (ii)": adapter-produced proof vs the *published* grant.
-  is a falsifiable impossibility: `verify_proof_parsed` (runtime.ex:482) binds
+  An adapter-produced proof cannot verify against the *published* grant: the verifier binds
   the proof's holder thumbprint to the grant's `cnf.jkt`, and the published
-  holder's private key is not tracked. The reachable adapter-coherent bar is
-  (iii): re-issue a grant against the adapter's fresh holder.
+  holder's private key is not tracked. Bar (iii) re-issues a grant against the adapter's fresh holder.
   """
 
   use ExUnit.Case, async: true
@@ -32,19 +30,17 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
   alias BoundedAuthorityReportAdapter.TestKeys
 
   # Pinned evaluation time for the adapter-coherent bar (iii): aligned to the
-  # RA1 fixture grant windows (the TestKeys grant builder is the issuer here).
+  # fixture grant windows (the TestKeys grant builder is the issuer here).
   @now 1_750_000_000
 
-  # The cast_arguments for bar (iii): tagged Json.value() form (the RA1
-  # gotcha: a raw map is rejected by RequestDigest.typed/1).
+  # The cast_arguments for bar (iii): tagged Json.value() form (a
+  # raw map is rejected by RequestDigest.typed/1).
   @cast_arguments {:object, [{"record", {:object, [{"region", {:string, "us-east"}}]}}]}
   @operation "report_external_materialization"
 
   describe "bar (i): published ENVELOPE cases verify via check_envelope/2" do
     # Each envelope test reads its case's declared `expected_verdict` and asserts
-    # check_envelope matches it, so a verdict drift in the vector reds the test
-    # (a cross-vendor finding: the prior hardcoded {:ok}/{:error} assertions
-    # ignored the declared verdict, so a metadata-only change passed uncovered).
+    # check_envelope matches it, so a verdict drift in the vector reds the test.
     defp assert_envelope_verdict(grant, proof, expected_request, declared_verdict) do
       result = V1.check_envelope(%Credentials{grant: grant, proof: proof}, expected_request)
 
@@ -91,7 +87,7 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
     test "positive_cases.nonce_absent verifies per the declared verdict (valid), with per-case :not_required nonce" do
       # The proof payload carries NO nonce. The shared expected_context.nonce
       # would red this declared-valid case; the per-case derivation in
-      # VectorCase sets nonce: :not_required (design §1.6 C).
+      # VectorCase sets nonce: :not_required.
       v = VectorCase.vector()
       na = v["positive_cases"]["nonce_absent"]
 
@@ -125,8 +121,7 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
       # opaque {:error, :invalid}, so the first assert proves the envelope REDS
       # but CANNOT attribute the red to the duplicate-member rejection
       # specifically: a verifier that tolerated duplicate members would still
-      # red here on the other defects (cross-vendor finding: this is not an
-      # isolation of duplicate-member rejection).
+      # red here on the other defects.
       #
       # The second assert (decoding the protected header through BAP's normative
       # Json.decode) is an INDEPENDENT property: it proves BAP's JSON decoder
@@ -184,16 +179,9 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
 
     @tag :conformance
     test "every nonce-carrying published case's nonce VALUE equals expected_context.nonce (no silent drift)" do
-      # The harness derives the nonce EXPECTATION's presence from the proof
-      # payload (the only per-case signal the vector offers) but its VALUE from
-      # expected_context.nonce["required"] (the authoritative oracle). This test
-      # closes the residual a cross-vendor note named: a hypothetical future
-      # nonce-carrying case whose proof nonce DRIFTED from expected_context would
-      # otherwise compare the proof's nonce against the authoritative value and
-      # red: but only if such a case were added. Asserting here that every
-      # CURRENT nonce-carrying published case's proof nonce equals the
-      # authoritative value makes the invariant explicit and pins it: a future
-      # vector edit that drifts a carrying case's nonce reds this test, not just
+      # The proof payload is the only per-case signal for whether a nonce is expected. Its
+      # value comes from expected_context.nonce["required"]. A vector edit that moves one
+      # case's nonce away from expected_context fails here, as well as in
       # the per-case verify.
       v = VectorCase.vector()
       authoritative = v["expected_context"]["nonce"]["required"]
@@ -213,16 +201,14 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
 
     @tag :conformance
     test "the harness covers EVERY published positive/negative case + nested sub-cases (no silent gap)" do
-      # Exhaustive-coverage guard (a cross-vendor finding): the bar (i) tests
+      # Exhaustive-coverage guard: the bar (i) tests
       # access cases through fixed literal keys, so a case ADDED to the vector's
       # positive_cases/negative_cases would reach no test and the suite stays
       # green. This test asserts the published case-set keys EXACTLY match the
       # set the per-case tests cover: so a new case reds here until a covering
       # test is added, and a dropped case reds if a test references a removed key.
       # It ALSO enumerates nested sub-cases (e.g. selector_denied.equals/one_of)
-      # so a sub-case added under an existing container key can't slip through
-      # (a second cross-vendor finding: the top-level-keys-only check missed
-      # children of selector_denied).
+      # so a sub-case added under an existing container key can't slip through.
       v = VectorCase.vector()
 
       positive = Map.keys(v["positive_cases"]) |> MapSet.new()
@@ -268,7 +254,7 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
     # grant-time-predicate exercises; the published proof's ath binds the
     # top-level grant, so check_envelope reds at the ath binding before the
     # time predicate is reached. The grant-only verifier verify_grant/3 is the
-    # correct surface (design §1 bar i-grant; verified first-hand).
+    # correct surface.
 
     @tag :conformance
     test "every grant_time_case matches its declared expected_verdict via verify_grant/3" do
@@ -310,11 +296,9 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
   describe "bar (iii): adapter-coherent round-trip (fresh holder + fresh grant)" do
     # The reachable form of "adapter-produced proof verifies": the adapter signs
     # a proof with a fresh holder keypair against a freshly issuer-signed grant
-    # binding that holder's thumbprint. The handoff's "bar (ii)" (adapter proof
-    # vs the PUBLISHED grant) is a falsifiable impossibility: the published
-    # grant's cnf.jkt binds the published holder (private key not tracked), so
-    # verify_proof_parsed (runtime.ex:482) reds any fresh-holder proof against
-    # it. This bar proves the adapter's proof is byte-compatible with a grant a
+    # binding that holder's thumbprint. The published
+    # grant's cnf.jkt binds the published holder, whose private key is not tracked, so
+    # no fresh-holder proof can verify against it. This bar proves the adapter's proof is byte-compatible with a grant a
     # real issuer would mint for that holder.
 
     @tag :conformance
@@ -343,7 +327,7 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
                BoundedAuthorityReportAdapter.sign_report(
                  report,
                  {RawKey, TestKeys.holder_keypair()},
-                 %{issued_at: @now - 50, proof_id: "ra2-adapter-coherent-001"}
+                 %{issued_at: @now - 50, proof_id: "adapter-coherent-001"}
                )
 
       # The grant passes through; the adapter signs ONLY the proof.
@@ -378,7 +362,7 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
 
   describe "bar (iv): defect-injection non-vacuity (RED-first)" do
     # The protected mutation: a tampered proof must go RED. A suite of green
-    # paths passes over a broken contract (the tripwire rule); the
+    # paths passes over a broken contract; the
     # defect-injection tests prove the harness is not vacuously green. Each
     # injected defect is proven RED; the un-tampered envelope is green.
 
@@ -408,7 +392,7 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
         BoundedAuthorityReportAdapter.sign_report(
           report,
           {RawKey, TestKeys.holder_keypair()},
-          %{issued_at: @now - 50, proof_id: "ra2-defect-injection-001"}
+          %{issued_at: @now - 50, proof_id: "defect-injection-001"}
         )
 
       expected =
@@ -476,15 +460,9 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
            proof: proof,
            expected: expected
          } do
-      # Flip a byte inside the ba_req value. verify_proof_parsed's with-chain
-      # (runtime.ex:482-504) runs the request-hash field binding at :491
-      # (secure_equal?(proof.request_hash, request_hash)) BEFORE verify_signature
-      # at :500. The tampered ba_req decodes to a request_hash that no longer
-      # matches the recomputed digest over the unchanged cast_arguments, so the
-      # chain short-circuits at :491: a FIELD-BINDING red, genuinely distinct
-      # from the signature-flip test (which reds at :500). (The signature over
-      # the tampered payload is also invalid, but :491 short-circuits first, so
-      # the signature check is never reached.) Verified first-hand via a probe.
+      # Flip a byte inside the ba_req value. The verifier compares the request digest before it
+      # checks the signature, so this case fails at the field binding, unlike the
+      # signature-flip test.
       tampered = flip_ba_req_value_byte(proof)
 
       assert {:error, :invalid} =
@@ -493,13 +471,8 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
 
     @tag :conformance
     test "the published vector's tamper_verdicts all go RED through check_envelope (the oracle + the verifier agree)" do
-      # The published expected.tamper_verdicts declares 7 tamper classes. The
-      # prior version of this test only asserted the metadata strings equal
-      # "invalid": it constructed no tampered credential and never called
-      # check_envelope, so it tested the JSON file's self-description, not BAP's
-      # rejection (a cross-vendor blocking finding: vacuous for the verifier).
-      # This version constructs each tampered credential and confirms
-      # check_envelope reds on every one.
+      # The published expected.tamper_verdicts declares 7 tamper classes. Each tampered
+      # credential is constructed here and must be rejected by check_envelope.
       v = VectorCase.vector()
       grant = v["grant"]["compact"]
       proof = v["proof"]["compact"]
@@ -569,9 +542,7 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
   # segments (protected=0, payload=1), flips an interior NON-STRUCTURAL byte
   # (walking backward from the end past `}`/structural bytes) so the re-encoded
   # segment stays VALID JSON with a CHANGED value: forcing the red through a
-  # signed-field binding or signature check, NOT a malformed-JSON parse reject
-  # (a cross-vendor finding: flipping the last byte hit `}` -> `|`, reding at
-  # parse). For the signature segment (2), flips the last byte (a signature
+  # signed-field binding or signature check, NOT a malformed-JSON parse reject. For the signature segment (2), flips the last byte (a signature
   # byte, not JSON).
   defp flip_segment_byte(compact, segment_index) do
     segments = String.split(compact, ".")
@@ -613,11 +584,8 @@ defmodule BoundedAuthorityReportAdapter.ConformanceRoundtripTest do
   end
 
   # Flip the first byte inside the ba_req string VALUE of the proof payload.
-  # The field-binding check at runtime.ex:491 (secure_equal?(proof.request_hash,
-  # request_hash)) runs BEFORE verify_signature (:500), so the tampered ba_req
-  # reds at the field binding: the signature check is never reached (even though
-  # the signature over the tampered payload is also invalid). This is a genuinely
-  # different property from the signature-flip test (which reds at :500).
+  # The verifier compares the request digest before it checks the signature, so the tampered
+  # ba_req fails at the field binding.
   defp flip_ba_req_value_byte(compact) do
     [protected, payload_b64, signature_b64] = String.split(compact, ".")
     payload = Base.url_decode64!(payload_b64, padding: false)

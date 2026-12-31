@@ -62,7 +62,6 @@ defmodule MyApp.SwappedKey do
   @impl true
   def sign(purpose, message, {:holder, name}),
     do: MyApp.DevKey.sign(purpose, message, {:holder, name <> "-old"})
-
 end
 
 :ok = MyApp.CustodyAlarm.attach(self())
@@ -96,7 +95,6 @@ results
 
 Keep handlers total and cheap: `:telemetry` detaches a handler that raises, after which the
 alarm stops firing ([telemetry](../topics/reference/telemetry.md#if-your-handler-raises)).
-
 
 ## Connect a host
 

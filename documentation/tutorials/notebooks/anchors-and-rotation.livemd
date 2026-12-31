@@ -9,9 +9,9 @@ Open this file in [Livebook](https://livebook.dev) and choose **Run all**. Check
 [Compatibility](../../topics/reference/compatibility.md) and allow access to Hex.
 
 ```elixir
-Mix.install([{:bounded_authority_report_adapter, "== 2.0.0"}])
+Mix.install([{:bounded_authority_report_adapter, "== 2.1.0"}])
 
-"2.0.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
+"2.1.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
 :installed
 ```
 
@@ -131,13 +131,14 @@ end
 
 ```elixir
 alias BoundedAuthorityProtocol.V1
+alias BoundedAuthorityProtocol.V2
 alias BoundedAuthorityProtocol.V3
 alias BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1, as: LocalLoopback
 alias BoundedAuthorityProtocol.ContentAssertion.V1, as: ContentAssertion
 alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestation
 alias BoundedAuthorityReportAdapter, as: Adapter
 
-[V1, V3, LocalLoopback, ContentAssertion, RoleAttestation, Adapter]
+[V1, V2, V3, LocalLoopback, ContentAssertion, RoleAttestation, Adapter]
 ```
 
 <!-- livebook:{"output":true} -->
@@ -145,6 +146,7 @@ alias BoundedAuthorityReportAdapter, as: Adapter
 ```
 [
   BoundedAuthorityProtocol.V1,
+  BoundedAuthorityProtocol.V2,
   BoundedAuthorityProtocol.V3,
   BoundedAuthorityProtocol.ApplicationProfile.LocalLoopbackHttp.V1,
   BoundedAuthorityProtocol.ContentAssertion.V1,
@@ -314,6 +316,45 @@ later_hash = :crypto.hash(:sha256, "audit log entries 1 through 43")
 [
   anchor_verified: [sequence: 42, verification: :signature_and_window, trust: :not_evaluated],
   transition_verified: [verification: :authenticated_transition, trust: :not_evaluated]
+]
+```
+
+Contract-major 2 uses the same keys and input fields.
+
+```elixir
+{:ok, %{anchor: v2_anchor}} =
+  Adapter.V2.sign_anchor(anchor_input, chain_handle, %{anchored_at: now})
+
+{:ok, %{key_transition: v2_transition}} =
+  Adapter.V2.sign_key_transition(transition_input, chain_handle)
+
+{:ok, v2_anchor_facts} =
+  V2.verify_historical_anchor(v2_anchor, validity.(chain_key), expected_anchor)
+
+{:ok, v2_transition_facts} =
+  V2.verify_key_transition(
+    v2_transition,
+    validity.(chain_key),
+    validity.(next_chain_key),
+    expected_transition
+  )
+
+# Each contract-major refuses the other's objects.
+{:error, :invalid} =
+  V1.verify_historical_anchor(v2_anchor, validity.(chain_key), expected_anchor)
+
+[
+  anchor_verified: facts_of.(v2_anchor_facts, [:sequence, :verification]),
+  transition_verified: facts_of.(v2_transition_facts, [:verification])
+]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  anchor_verified: [sequence: 42, verification: :signature_and_window],
+  transition_verified: [verification: :authenticated_transition]
 ]
 ```
 

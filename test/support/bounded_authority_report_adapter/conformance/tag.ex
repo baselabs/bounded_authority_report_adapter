@@ -1,7 +1,7 @@
 defmodule BoundedAuthorityReportAdapter.Conformance.Tag do
   @moduledoc """
   TEST-ONLY translator: the vector's typed-JSON array form to BAP's tagged
-  `Json.value()` tuple form (design §1.6 A).
+  `Json.value()` tuple form.
 
   The vector stores typed values as JSON arrays `["typename", value]` (e.g.
   `["object", {...}]`, `["string", "us-east"]`). BAP's `RequestDigest.typed/1`
@@ -13,7 +13,7 @@ defmodule BoundedAuthorityReportAdapter.Conformance.Tag do
   `:json.decode` decodes JSON objects to Elixir `%{}{}` maps, and `Enum.map`
   over a map yields `{key, value}` tuples: so the object arm's `fn {k,v}`
   body is happy with a map. A `when is_list(members)` guard would BREAK on the
-  real (map-shaped) data (verified first-hand during the design).
+  real, map-shaped data.
   """
 
   @doc """
@@ -31,9 +31,8 @@ defmodule BoundedAuthorityReportAdapter.Conformance.Tag do
   # The null tagged value is encoded as a SINGLE-element array `["null"]`
   # (BAP's typed JSON form has no value slot for null), so it has its own clause
   # head before the 2-element `[type, value]` match: otherwise the documented
-  # arm is unreachable and `from_json(["null"])` raises FunctionClauseError
-  # (cross-vendor CV-null finding). The vector carries no null values today,
-  # but the translator must be correct for any future vector encoding.
+  # arm is unreachable and `from_json(["null"])` raises FunctionClauseError.
+  # The vector carries no null values today.
   def from_json(["null"]), do: :null
 
   def from_json([type, value]) do
@@ -45,8 +44,7 @@ defmodule BoundedAuthorityReportAdapter.Conformance.Tag do
       # BAP's JCS canonicalization encodes an integer-valued float (e.g. 1.0) as
       # `1` (no fractional part), so :json.decode yields an integer for a
       # `["float", 1]` tag. RequestDigest.typed/1 requires is_float/1 on the
-      # {:float, _} arm, so coerce the value to a float here (a cross-vendor
-      # finding: the prior arm preserved the integer, rejecting the round-trip).
+      # {:float, _} arm, so the value is coerced to a float here.
       "float" -> {:float, value * 1.0}
       "array" -> {:array, Enum.map(value, &from_json/1)}
     end

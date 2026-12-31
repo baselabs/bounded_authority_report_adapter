@@ -1,13 +1,12 @@
 defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   @moduledoc """
-  The RA8 key-transition test suite: the 4th instantiation of the universal
-  companion-signer tail. `sign_key_transition/3` signs a `KeyTransition` (the current
+  The key-transition suite. `sign_key_transition/3` signs a `KeyTransition` (the current
   retiring key's assertion of its successor) and the compact round-trips through
   `BoundedAuthorityProtocol.V1.verify_key_transition/4`.
 
   Role-agnostic (mirrors `sign_anchor/3`, NOT `sign_grant/3`): the current key's identity
   is resolved atomically via `key_snapshot/1`; there is NO issuer-role gate (a transition
-  is a historical-key operation, verified via `HistoricalPublicKey`). See ADR-0009.
+  is a historical-key operation, verified via `HistoricalPublicKey`).
 
   ## Mutation-proven
 
@@ -73,7 +72,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
     }
   end
 
-  # --- the round-trip (ROADMAP RA8 acceptance) --------------------------------
+  # --- the round-trip --------------------------------
 
   describe "the round-trip" do
     test "a transition signed through the adapter verifies via verify_key_transition/4" do
@@ -118,7 +117,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
                )
     end
 
-    test "a post-snapshot sign/3 key swap is caught (the atomic-snapshot tripwire)" do
+    test "a post-snapshot sign/3 key swap is caught (the atomic snapshot)" do
       # TransitionRacingKeyIdentityHandle: key_snapshot/1 returns {kid, pub_a}, then flips
       # state so sign/3 signs with priv_b. The atomic snapshot means kid+pub cannot drift;
       # verify_signature catches the sign/3-vs-snapshot mismatch -> :signing_failed.
@@ -164,7 +163,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
     end
   end
 
-  describe "defect injection (ROADMAP RA8 acceptance)" do
+  describe "defect injection" do
     test "a tampered transition byte is rejected by verify_key_transition/4" do
       {current_pub, _current_priv} = current_keypair()
       {next_pub, _next_priv} = next_keypair()
@@ -192,7 +191,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   describe "self-transition + bad inputs (the closed-atom errors)" do
     test "a self-transition (next_public_key == current_public_key) is rejected" do
       # BAP's distinct_fingerprints rejects a transition to the same key at produce-time
-      # -> {:producer_error, :invalid}. The adapter does NOT pre-check (design Q6).
+      # -> {:producer_error, :invalid}. The adapter does NOT pre-check.
       {current_pub, _current_priv} = current_keypair()
 
       assert {:error, {:producer_error, :invalid}} =
@@ -212,7 +211,7 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
                BoundedAuthorityReportAdapter.sign_key_transition(bad_input, current_handle(), %{})
     end
 
-    test "a non-32-byte next_public_key is :invalid_transition (the design Q7 pre-check)" do
+    test "a non-32-byte next_public_key is :invalid_transition (checked before the producer)" do
       bad_input = build_transition_input(next_public_key: <<0::128>>)
 
       assert {:error, :invalid_transition} =
@@ -241,9 +240,6 @@ defmodule BoundedAuthorityReportAdapter.SignKeyTransitionTest do
   end
 
   describe "opts normalization (closed-atom: a non-map, non-keyword opts is the input error)" do
-    # The guard-family rule: every sign_*/3 entry point that calls normalize_opts/1 carries
-    # this tripwire (sign_report/sign_anchor/sign_grant). sign_key_transition/3 is the fourth;
-    # removing its options normalization would go undetected without this test.
     test "a non-map, non-keyword opts is the closed input error, not the defaults or a crash" do
       assert {:error, :invalid_transition} =
                BoundedAuthorityReportAdapter.sign_key_transition(

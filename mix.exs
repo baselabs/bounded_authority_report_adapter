@@ -1,8 +1,8 @@
 defmodule BoundedAuthorityReportAdapter.MixProject do
   use Mix.Project
 
-  @version "2.0.0"
-  @protocol_release {:bounded_authority_protocol, "~> 2.0"}
+  @version "2.1.0"
+  @protocol_release {:bounded_authority_protocol, "~> 2.1"}
   @source_url "https://github.com/baselabs/bounded_authority_report_adapter"
 
   def project do
@@ -24,24 +24,25 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
       # number: Mix compares the RAW ratio, whose hidden decimals round up
       # for display, so an exact display-value pin can flake).
       test_coverage: [summary: [threshold: 77.5]],
-      # PLT lives under _build (gitignored, cache-friendly): the BAP sibling's shape.
+      # PLT lives under _build (gitignored, cache-friendly).
       dialyzer: [
         plt_core_path: "_build/plts",
         plt_local_path: "_build/plts",
         # :mix so the install task's Mix.Task behaviour callbacks resolve in the
         # PLT (the conditional-def pattern dialyzes clean with it); :earmark_parser
         # because the test-support documentation parser calls it at test time only.
-        plt_add_apps: [:mix, :earmark_parser]
+        plt_add_apps:
+          [:mix, :earmark_parser] ++
+            if(Mix.env() == :test, do: [:agent_blueprint_protocol], else: [])
       ],
       deps: deps(),
       package: package(),
       docs: docs(),
       name: "Bounded Authority Report Adapter",
       description:
-        "Signer for the Bounded Authority Protocol: signs holder proofs, grants, boundary " <>
-          "anchors, key transitions and content assertions (Ed25519 and ES256) through your " <>
-          "key handle, over the protocol's deterministic signing inputs. Keep private keys " <>
-          "behind caller-owned key callbacks.",
+        "Signer for the Bounded Authority Protocol: signs grants, holder proofs, delegation, " <>
+          "budgets, file and query proofs, responses, approvals and agent session statements " <>
+          "through your key handle. Keep private keys behind caller-owned key callbacks.",
       source_url: @source_url,
       homepage_url: @source_url,
       aliases: aliases()
@@ -97,7 +98,9 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
       # CycloneDX generation uses sbom.generate: mix run --no-start starts only
       # sbom's dependency applications except code-only hex_core, then its
       # supervisor and CLI. This avoids hex_core's :ssh application dependency.
-      {:sbom, "~> 0.12.1", only: [:dev, :test], runtime: false}
+      {:sbom, "~> 0.12.1", only: [:dev, :test], runtime: false},
+      # Checks signed terminal receipts with the package that defines them.
+      {:agent_blueprint_protocol, "~> 1.0", only: :test, runtime: false}
     ]
   end
 
@@ -146,7 +149,11 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
       # modules compiled from lib/ are documented.
       filter_modules: &documented_module?/2,
       groups_for_modules: [
-        Signing: [BoundedAuthorityReportAdapter, BoundedAuthorityReportAdapter.V3],
+        Signing: [
+          BoundedAuthorityReportAdapter,
+          BoundedAuthorityReportAdapter.V2,
+          BoundedAuthorityReportAdapter.V3
+        ],
         Custody: [BoundedAuthorityReportAdapter.Custody],
         Observability: [BoundedAuthorityReportAdapter.Telemetry],
         "Mix tasks": [
@@ -185,6 +192,12 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
          filename: "nb-local-loopback"},
         {"documentation/tutorials/notebooks/production-preflight.livemd",
          filename: "nb-production-preflight"},
+        {"documentation/tutorials/notebooks/offline-delegation-and-budgets.livemd",
+         filename: "nb-offline-delegation-and-budgets"},
+        {"documentation/tutorials/notebooks/files-queries-and-responses.livemd",
+         filename: "nb-files-queries-and-responses"},
+        {"documentation/tutorials/notebooks/agent-client-protocol.livemd",
+         filename: "nb-agent-client-protocol"},
         "documentation/topics/concepts/signing-boundary.md",
         "documentation/topics/concepts/holder-requests.md",
         "documentation/topics/concepts/grants-and-roles.md",
@@ -192,14 +205,15 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
         "documentation/topics/concepts/content-assertions.md",
         "documentation/topics/concepts/security.md",
         "documentation/how-to/framework-integration.md",
+        "documentation/how-to/offline-delegation-and-budgets.md",
+        "documentation/how-to/files-queries-and-responses.md",
+        "documentation/how-to/sign-agent-client-protocol.md",
         "documentation/how-to/anchors-and-rotation.md",
         "documentation/how-to/local-loopback.md",
         "documentation/how-to/operations.md",
         "documentation/how-to/recipes.md",
         "documentation/how-to/testing.md",
         "documentation/how-to/upgrading.md",
-        "documentation/how-to/maintainer-checks.md",
-        "documentation/how-to/release.md",
         "documentation/topics/reference/compatibility.md",
         "documentation/topics/reference/errors.md",
         "documentation/topics/reference/telemetry.md",

@@ -1,6 +1,6 @@
 defmodule BoundedAuthorityReportAdapter.Conformance.RoleAttestationCase do
   @moduledoc """
-  TEST-ONLY loader for BAP's packaged role-attestation profile corpus (BAP 0.6.0, ADR 0036).
+  TEST-ONLY loader for BAP's packaged role-attestation profile corpus.
 
   The profile corpus ships in the DEPENDENCY at
   `priv/conformance/attestation-profiles/role-attestation/v1/`: an `index.json` (identity +
@@ -9,8 +9,7 @@ defmodule BoundedAuthorityReportAdapter.Conformance.RoleAttestationCase do
   `decode`/`verify` verdicts plus optional `expected_overrides`).
 
   The loader REFUSES an unverified corpus twice over: the index's sha256 over BOTH content
-  files is checked at load, AND the index's own bytes are pinned to the certified digest
-  (REQ-RA1-CONFORMANCE-certified-pin: every consumer pins that digest independently): a
+  files is checked at load, AND the index's own bytes are pinned to the certified digest: a
   patched corpus reds at COMPILE, before any case executes. `@external_resource` recompiles
   on any corpus edit (the `LocalProfileCase` discipline).
   """

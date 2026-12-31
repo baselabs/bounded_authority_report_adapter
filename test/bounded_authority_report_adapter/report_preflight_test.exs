@@ -2,6 +2,7 @@ defmodule BoundedAuthorityReportAdapter.ReportPreflightTest do
   use ExUnit.Case, async: true
 
   alias BoundedAuthorityProtocol.V1
+  alias BoundedAuthorityProtocol.V2
   alias BoundedAuthorityProtocol.V3
   alias BoundedAuthorityReportAdapter, as: Adapter
   alias BoundedAuthorityReportAdapter.TestKeys
@@ -12,6 +13,7 @@ defmodule BoundedAuthorityReportAdapter.ReportPreflightTest do
   @profiles [
     {"major 1", Adapter, :sign_report, V1.Operation},
     {"local loopback", Adapter, :sign_local_loopback_report, V1.Operation},
+    {"major 2", Adapter.V2, :sign_report, V2.Operation},
     {"major 3", Adapter.V3, :sign_report, V3.Operation}
   ]
 

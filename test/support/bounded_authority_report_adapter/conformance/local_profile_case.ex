@@ -81,8 +81,8 @@ defmodule BoundedAuthorityReportAdapter.Conformance.LocalProfileCase do
   Builds the `%ExpectedRequest{}` the verifier-side surface consumes: the
   certified context's bound fields, the IPv4 proof's target/nonce as the
   baseline, and per-case `expected_overrides` applied (the wrong-* cases carry
-  their poison in-corpus: the derivation mirrors BAP's own profile corpus
-  runner, read first-hand at
+  their poison in-corpus: the derivation follows BAP's own profile corpus
+  runner,
   test/bounded_authority_protocol/application_profile/local_loopback_http/v1_test.exs).
   """
   def expected_request(proof_case) do

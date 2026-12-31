@@ -8,8 +8,8 @@
 
 Bounded Authority Report Adapter is an Elixir signer for developers whose agents and
 services use the [Bounded Authority Protocol](https://hex.pm/packages/bounded_authority_protocol).
-It signs request proofs, grants, chain anchors, key transitions, content assertions and
-action approvals through caller-owned key handles.
+It signs grants, request proofs and the protocol's other objects, such as delegated grants,
+budgets, file proofs and approvals, through caller-owned key handles.
 
 ## Why use the Report Adapter with the agents you already run
 
@@ -33,11 +33,8 @@ protocol package and owns trust, replay protection, revocation and execution pol
 
 ## Install
 
-Add `{:bounded_authority_report_adapter, "~> 2.0"}` to `deps/0` in `mix.exs`, then run
-
-```sh
-mix deps.get
-```
+Add `{:bounded_authority_report_adapter, "~> 2.1"}` to `deps/0` in `mix.exs`, then
+run `mix deps.get`.
 
 ## Sign one request
 
@@ -65,9 +62,10 @@ defmodule MyApp.DevKey do
     end
   end
 
-  defp purposes(:issuer), do: [:grant]
-  defp purposes(:holder), do: [:holder_proof, :loopback_proof, :chain_anchor, :key_transition,
-    :content_assertion, :diagnostic_probe]
+  defp purposes(:issuer), do: ~w(grant offline_grant budget_window budget_assertion)a
+  defp purposes(:holder), do: ~w(holder_proof loopback_proof artifact_proof delegated_grant
+    permission_answer_proof chain_anchor key_transition content_assertion diagnostic_probe)a
+  defp purposes(:host), do: ~w(signed_response enforcement_acknowledgment federation_envelope)a
   defp purposes(:reviewer), do: [:action_approval]
 
   defp private_key({kind, name}),
@@ -136,9 +134,11 @@ raw_body = ~s({"document":"minutes-2026-10-01.pdf"})
 - Topics. [Signing and authority boundaries](documentation/topics/concepts/signing-boundary.md),
   [key custody](documentation/topics/concepts/key-custody.md) and
   [holder requests](documentation/topics/concepts/holder-requests.md).
-- How-to. [Integrate a receiver](documentation/how-to/framework-integration.md),
-  [preflight custody](documentation/how-to/operations.md#deploy-and-preflight) or
-  [upgrade the package](documentation/how-to/upgrading.md).
+- How-to. [Offline use, delegation and budgets](documentation/how-to/offline-delegation-and-budgets.md),
+  [files, queries and responses](documentation/how-to/files-queries-and-responses.md),
+  [Agent Client Protocol sessions](documentation/how-to/sign-agent-client-protocol.md),
+  [integrate a receiver](documentation/how-to/framework-integration.md), [preflight custody](documentation/how-to/operations.md#deploy-and-preflight)
+  or [upgrade the package](documentation/how-to/upgrading.md).
 - Reference. [Elixir API](https://hexdocs.pm/bounded_authority_report_adapter/BoundedAuthorityReportAdapter.html),
   [signing errors](documentation/topics/reference/errors.md) and [usage rules](usage-rules.md).
 

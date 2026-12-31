@@ -1,12 +1,12 @@
 defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
   @moduledoc """
-  RA4: the boundary-anchor signing suite. Enforces the wrong-key guard, the
+  The boundary-anchor signing suite. Enforces the wrong-key guard, the
   key_id-from-handle invariant, exit/throw containment, the no-canonical-bytes-fork,
-  and non-vacuity (defect injection), plus the round-trip acceptance proof through
+  and non-vacuity (defect injection), plus the round-trip through
   BAP's `verify_historical_anchor/3`.
 
   Mirrors `sign_report_test.exs`'s discipline; both paths flow through the same
-  shared signing tail (`sign_via_handle → verify_signature → assemble_compact`).
+  shared signing tail.
   """
 
   use ExUnit.Case, async: true
@@ -22,12 +22,12 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
 
   # A 32-byte chain hash for a non-zero sequence (the codec requires the zero hash
   # only when sequence == 0).
-  @chain_hash :crypto.hash(:sha256, "ra4-test-chain")
+  @chain_hash :crypto.hash(:sha256, "test-chain")
 
   defp anchor_input(opts \\ []) do
     %{
-      anchor_id: Keyword.get(opts, :anchor_id, "urn:example:anchor:ra4-001"),
-      chain_id: Keyword.get(opts, :chain_id, "urn:example:chain:ra4"),
+      anchor_id: Keyword.get(opts, :anchor_id, "urn:example:anchor:001"),
+      chain_id: Keyword.get(opts, :chain_id, "urn:example:chain:test"),
       sequence: Keyword.get(opts, :sequence, 1),
       chain_hash: Keyword.get(opts, :chain_hash, @chain_hash)
     }
@@ -66,7 +66,7 @@ defmodule BoundedAuthorityReportAdapter.SignAnchorTest do
     }
   end
 
-  describe "the round-trip (RA4 acceptance)" do
+  describe "the round-trip" do
     test "an anchor signed through the adapter verifies via verify_historical_anchor/3" do
       input = anchor_input()
       pub = holder_pub()

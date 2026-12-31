@@ -2,14 +2,14 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
   @moduledoc """
   `sign_local_loopback_report/3`: the explicit holder-side signer for the
   byte-distinct local-loopback HTTP application proof
-  (`bap-application-proof/local-loopback-http/1`, BAP 0.3.0 / BAP ADR-0027).
+  (`bap-application-proof/local-loopback-http/1`).
 
   The local-loopback profile contract under test:
 
     * same `report()` field set as `sign_report/3`, but the nonce is REQUIRED
       (non-empty binary) and `target_uri` must be a CANONICAL
       `http://127.0.0.1`/`http://[::1]` target: admission is DELEGATED to
-      BAP's producer (BARA adds no URI logic; every deceptive form fails
+      BAP's producer (the adapter adds no URI logic; every deceptive form fails
       closed as `{:producer_error, :invalid}`);
     * profile selection is the FUNCTION NAME: never inferred, never an
       option on `sign_report/3`;
@@ -172,8 +172,8 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
       assert {:error, :invalid_report} = sign(report)
     end
 
-    test "a non-UTF8 nonce fails closed at BAP's producer (the BARA/BAP duty split)" do
-      # BARA checks presence + binary shape; BAP's valid_nonce? requires a
+    test "a non-UTF8 nonce fails closed at BAP's producer " do
+      # The adapter checks presence + binary shape; BAP's valid_nonce? requires a
       # valid UTF-8 string: a binary that is not a string is the producer's
       # to reject (the same split every other field uses).
       report = loopback_report(nonce: <<0xFF, 0xFE>>)
@@ -240,7 +240,7 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
       end
     end
 
-    test "a non-binary target is :invalid_report (BARA presence+shape, as every field)" do
+    test "a non-binary target is :invalid_report (presence and shape, as every field)" do
       report = loopback_report(target_uri: :not_a_uri)
 
       assert {:error, :invalid_report} = sign(report)
@@ -314,13 +314,9 @@ defmodule BoundedAuthorityReportAdapter.SignLocalLoopbackReportTest do
   end
 
   describe "malformed inputs" do
-    test "a malformed grant compact fails fast as :invalid_report (ADR-0021's major gate)" do
-      # ADR-0021 Decision 8 moved this rejection upstream: the report
-      # validators route grant_compact through the major's bounded header
-      # walk, so a non-JWS (and any wrong-major) grant is :invalid_report
-      # HERE: previously it surfaced downstream as
-      # {:producer_error, :invalid} at BAP's ath hashing. Fail-fast per the
-      # repo's own principle; the malformed grant still reds, earlier.
+    test "a malformed grant compact fails fast as :invalid_report " do
+      # The grant is decoded before anything else, so a non-JWS or wrong-major grant is
+      # :invalid_report before the producer runs.
       report = loopback_report(grant_compact: "not-a-jws")
 
       assert {:error, :invalid_report} =

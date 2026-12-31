@@ -1,15 +1,13 @@
 defmodule BoundedAuthorityReportAdapter.SignGrantTest do
   @moduledoc """
-  RA7: the grant-signing suite. Enforces the C1 role gate (the design-adversarial
-  atomic-signing-identity revision), the key_id-from-handle invariant, the wrong-key +
+  The grant-signing suite. Enforces the purpose gate, the key_id-from-handle invariant, the wrong-key +
   rotation-race guards, the no-canonical-bytes-fork, output + verifier non-vacuity,
-  exit/throw containment, and the closed-atom error set, plus the round-trip acceptance
-  proof through `verify_grant/3` and the full `check_envelope/2` loop.
+  exit/throw containment, and the closed-atom error set, plus the round-trip
+  through `verify_grant/3` and the full `check_envelope/2` loop.
 
   Mirrors `sign_anchor_test.exs`'s discipline; both paths flow through the same shared
-  signing tail (`sign_via_handle → verify_signature → assemble_compact`). The C1 tripwire
-  mirrors `sign_report_test.exs`'s `sign_call_count == 1`, pointed the other way
-  (a `:holder` handle → `:invalid_key_handle`, `sign_call_count == 0`).
+  signing tail. A handle without the `:grant` purpose is `:invalid_key_handle` and never
+  reaches `sign/3`.
   """
 
   use ExUnit.Case, async: true
@@ -35,7 +33,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
   defp grant_input(opts \\ []) do
     %{
       issuer: @issuer,
-      grant_id: Keyword.get(opts, :grant_id, "urn:example:grant:ra7-test"),
+      grant_id: Keyword.get(opts, :grant_id, "urn:example:grant:sign-test"),
       audiences: Keyword.get(opts, :audiences, [@audience]),
       issued_at: Keyword.get(opts, :issued_at, @now - 100),
       not_before: Keyword.get(opts, :not_before, @now - 100),
@@ -70,7 +68,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
     }
   end
 
-  describe "the round-trip (RA7 acceptance clause 4)" do
+  describe "the round-trip" do
     test "a grant signed through the adapter verifies via verify_grant/3" do
       input = grant_input()
 
@@ -88,13 +86,13 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
     end
   end
 
-  describe "the full envelope loop (RA7 ↔ RA1, design Q8)" do
+  describe "the full envelope loop" do
     test "a sign_grant grant fed into sign_report verifies via check_envelope/2" do
-      # The issuer signs the grant (RA7), binding it to the holder's thumbprint.
+      # The issuer signs the grant, binding it to the holder's thumbprint.
       {:ok, %{grant: grant_compact}} =
         BoundedAuthorityReportAdapter.sign_grant(grant_input(), issuer_handle(), %{})
 
-      # The holder signs the proof (RA1), binding the grant to a application report.
+      # The holder signs the proof, binding the grant to an application report.
       report = %{
         grant_compact: grant_compact,
         operation: @operation,
@@ -156,7 +154,7 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
     end
   end
 
-  describe "atomic signing-identity snapshot (the design-adversarial TOCTOU fix)" do
+  describe "atomic signing-identity snapshot (no time-of-check gap)" do
     test "a post-snapshot sign/3 key swap is caught -> :signing_failed" do
       # key_snapshot/1 returns {:issuer, kid_a, pub_a}, then flips state so sign/3
       # signs with priv_b. The atomic snapshot means role+kid+pub cannot drift; the
@@ -242,9 +240,9 @@ defmodule BoundedAuthorityReportAdapter.SignGrantTest do
   end
 
   describe "output + verifier non-vacuity" do
-    # Output non-vacuity (design §9): the flipped-byte test proves sign_grant's OWN output
+    # Output: the flipped-byte test proves sign_grant's OWN output
     # compact is the artifact verify_grant integrity-checks (a constant/wrong compact would
-    # also fail the round-trip's content checks at runtime.ex:464-469). Verifier non-vacuity:
+    # also fail the round-trip's content checks). Verifier:
     # the tampered-expected test proves verify_grant checks the audience (BAP's property,
     # exercised here because the suite consumes it).
 

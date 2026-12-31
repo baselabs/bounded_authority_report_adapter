@@ -3,7 +3,11 @@ defmodule BoundedAuthorityReportAdapter.DocsContractTest do
 
   alias BoundedAuthorityReportAdapter.DocsChunk
 
-  @signers [BoundedAuthorityReportAdapter, BoundedAuthorityReportAdapter.V3]
+  @signers [
+    BoundedAuthorityReportAdapter,
+    BoundedAuthorityReportAdapter.V2,
+    BoundedAuthorityReportAdapter.V3
+  ]
 
   test "every public type in every documented library module has a typedoc" do
     {:ok, modules} = :application.get_key(:bounded_authority_report_adapter, :modules)
@@ -19,7 +23,7 @@ defmodule BoundedAuthorityReportAdapter.DocsContractTest do
           kind in [:type, :opaque],
           do: {module, name, arity, doc}
 
-    assert length(types) >= 39, "public type discovery must include both signer surfaces"
+    assert length(types) >= 39, "public type discovery must include every signer module"
 
     for {module, name, arity, doc} <- types do
       assert match?(%{"en" => text} when is_binary(text) and byte_size(text) > 0, doc),
@@ -51,7 +55,7 @@ defmodule BoundedAuthorityReportAdapter.DocsContractTest do
       end)
 
     assert MapSet.new(Map.keys(rows)) == expected,
-           "errors.md must list every public function on both signer surfaces exactly once"
+           "errors.md must list every public function on every signer module exactly once"
 
     for {module, name, arity, _} <- documented do
       {:ok, specs} = Code.Typespec.fetch_specs(module)

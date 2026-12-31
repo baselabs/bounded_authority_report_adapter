@@ -14,14 +14,26 @@ The adapter verifies the resulting signature against the captured public key.
 
 | Signing path | Purpose | Signed message discriminator |
 |---|---|---|
-| `sign_report/3` on both suites | `:holder_proof` | `dpop+jwt` |
+| `sign_report/3` in every module, `sign_session_proof/3` | `:holder_proof` | `dpop+jwt` |
 | `sign_local_loopback_report/3` | `:loopback_proof` | `ba+loopback-proof` |
-| `sign_grant/3` on both suites | `:grant` | `ba+cap` |
-| `sign_anchor/3` on both suites | `:chain_anchor` | `ba+chain-anchor` |
-| `sign_key_transition/3` on both suites | `:key_transition` | `ba+key-transition` |
-| `sign_content_assertion/3` on both suites | `:content_assertion` | `ba+content-assertion` (EdDSA) or `ba+content-assertion-es256` (ES256) with another profile |
-| `sign_action_approval/3` on both suites | `:action_approval` | `ba+content-assertion` (EdDSA) or `ba+content-assertion-es256` (ES256) with profile `bap-action-approval/1` |
+| `sign_grant/3` in every module | `:grant` | `ba+cap` |
+| `sign_anchor/3` in every module | `:chain_anchor` | `ba+chain-anchor` |
+| `sign_key_transition/3` in every module | `:key_transition` | `ba+key-transition` |
+| `sign_content_assertion/3` in the root module and `V3` | `:content_assertion` | `ba+content-assertion` (EdDSA) or `ba+content-assertion-es256` (ES256) with another profile |
+| `sign_action_approval/3` in the root module and `V3` | `:action_approval` | `ba+content-assertion` (EdDSA) or `ba+content-assertion-es256` (ES256) with profile `bap-action-approval/1` |
+| `sign_offline_grant/3` | `:offline_grant` | `ba+cap-offline` |
+| `sign_delegated_grant/3` | `:delegated_grant` | `ba+cap-delegated` |
+| `sign_budget_window/3` | `:budget_window` | `ba+budget-window` |
+| `sign_budget_assertion/3` | `:budget_assertion` | `ba+budget-assertion` |
+| `sign_signed_response/3` | `:signed_response` | `ba+signed-response` |
+| `sign_detached_artifact/3`, `sign_query_projection/3` | `:artifact_proof` | `ba+artifact-proof` |
+| `sign_permission_answer/3` | `:permission_answer_proof` | `ba+permission-answer-proof` |
+| `sign_enforcement_acknowledgment/3` | `:enforcement_acknowledgment` | `ba+enforcement-acknowledgment` |
+| `sign_terminal_receipt/3` | `:federation_envelope` | No `typ`. The header has `alg` EdDSA and `b64` false, and the payload has `purpose` `federation-envelope` |
 | Doctor live probe | `:diagnostic_probe` | Exact fixed message from `BoundedAuthorityReportAdapter.Custody.diagnostic_probe/0` |
+
+Of these types, ES256 covers only `dpop+jwt`, `ba+cap`, `ba+chain-anchor`, `ba+key-transition` and
+its own content type. Refuse every other type in an ES256 header.
 
 The custodian rule applies in any language. Resolve the exact key version in the
 reference, confirm that the requested purpose belongs to that version, and independently
@@ -32,8 +44,12 @@ both the requested and classified purposes.
 Classify the fixed diagnostic message by exact equality. For JWS, require one period
 separating two canonical unpadded base64url segments that decode to bounded JSON objects
 without duplicate members. Read the protected `alg` (EdDSA or ES256) and `typ`. For a
-content assertion, read the string `profile` in the payload. Refuse unencoded payloads,
-unknown discriminators and malformed messages.
+content assertion, read the string `profile` in the payload. Refuse unknown discriminators and
+malformed messages.
+
+Refuse unencoded payloads with one exception. A terminal receipt has the protected member `b64`
+with the value `false`, and its payload is JSON text, not base64url. Accept it only when the
+payload is a JSON object whose `purpose` is `federation-envelope`.
 
 In Elixir, call `BoundedAuthorityReportAdapter.Custody.purpose/1` to classify the signing
 purpose. The protocol verifier checks the full wire contract.

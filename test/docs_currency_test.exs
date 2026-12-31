@@ -1,6 +1,6 @@
 defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
   @moduledoc """
-  Doc-currency tripwires: the guides cannot drift from the code they describe.
+  The guides cannot drift from the code they describe.
 
     * every error atom in the reference exists in a lib @type error set and vice versa;
     * every backticked `fun/arity` identifier in usage-rules.md resolves
@@ -8,8 +8,7 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
       named module;
     * the README's local links point to ExDoc extras;
     * the dep requirements shown in getting-started AND the README's install
-      block are satisfied by the current package version (the README's pin
-      drifted three releases before this tripwire covered it).
+      block are satisfied by the current package version.
 
   Missing error rows and unresolved function references fail these checks.
   """
@@ -23,7 +22,11 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
     :grant_sign_error,
     :transition_sign_error,
     :content_assertion_sign_error,
-    :action_approval_sign_error
+    :action_approval_sign_error,
+    :budget_assertion_sign_error,
+    :budget_window_sign_error,
+    :signed_response_sign_error,
+    :terminal_receipt_sign_error
   ]
 
   test "every documented error table atom exists in a lib error @type and vice versa" do
@@ -83,7 +86,7 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
 
     # Arity-exact: {fun, arity} pairs, not bare names. Arity-0 tokens are
     # excluded: in these docs they are TYPE names (`sign_error/0`, ...), not
-    # functions: the errors.md atom tripwire covers those; the telemetry
+    # functions: the errors.md atom test covers those; the telemetry
     # arity-0 functions are module-qualified so they survive the filter.
     callbacks = @adapter.behaviour_info(:callbacks)
 
@@ -255,6 +258,7 @@ defmodule BoundedAuthorityReportAdapter.DocsCurrencyTest do
 
     for module <- [
           BoundedAuthorityReportAdapter,
+          BoundedAuthorityReportAdapter.V2,
           BoundedAuthorityReportAdapter.V3,
           BoundedAuthorityReportAdapter.Telemetry,
           Mix.Tasks.BoundedAuthorityReportAdapter.Doctor

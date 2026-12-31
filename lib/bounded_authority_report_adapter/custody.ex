@@ -20,6 +20,15 @@ defmodule BoundedAuthorityReportAdapter.Custody do
           | :key_transition
           | :content_assertion
           | :action_approval
+          | :offline_grant
+          | :delegated_grant
+          | :budget_window
+          | :budget_assertion
+          | :signed_response
+          | :artifact_proof
+          | :permission_answer_proof
+          | :enforcement_acknowledgment
+          | :federation_envelope
           | :diagnostic_probe
 
   @types %{
@@ -27,10 +36,22 @@ defmodule BoundedAuthorityReportAdapter.Custody do
     "ba+loopback-proof" => :loopback_proof,
     "ba+cap" => :grant,
     "ba+chain-anchor" => :chain_anchor,
-    "ba+key-transition" => :key_transition
+    "ba+key-transition" => :key_transition,
+    "ba+cap-offline" => :offline_grant,
+    "ba+cap-delegated" => :delegated_grant,
+    "ba+budget-window" => :budget_window,
+    "ba+budget-assertion" => :budget_assertion,
+    "ba+signed-response" => :signed_response,
+    "ba+artifact-proof" => :artifact_proof,
+    "ba+permission-answer-proof" => :permission_answer_proof,
+    "ba+enforcement-acknowledgment" => :enforcement_acknowledgment
   }
 
-  @purposes Map.values(@types) ++ [:content_assertion, :action_approval, :diagnostic_probe]
+  # The types contract-major 3 also signs. Every other type belongs to Ed25519 alone.
+  @es256_types ["dpop+jwt", "ba+cap", "ba+chain-anchor", "ba+key-transition"]
+
+  @purposes Map.values(@types) ++
+              [:content_assertion, :action_approval, :federation_envelope, :diagnostic_probe]
   @content_types [{"EdDSA", "ba+content-assertion"}, {"ES256", "ba+content-assertion-es256"}]
   @approval_profile "bap-action-approval/1"
   @diagnostic_probe "bounded-authority-report-adapter doctor synthetic probe"
@@ -48,7 +69,7 @@ defmodule BoundedAuthorityReportAdapter.Custody do
   def diagnostic_probe, do: @diagnostic_probe
 
   @doc """
-  Classifies a bounded JWS signing input or the exact diagnostic probe.
+  Classifies a bounded signing input or the exact diagnostic probe.
 
       iex> alias BoundedAuthorityReportAdapter.Custody
       iex> Custody.purpose(Custody.diagnostic_probe())
@@ -78,6 +99,16 @@ defmodule BoundedAuthorityReportAdapter.Custody do
     end
   end
 
+  # A federation envelope entry signs its canonical JSON payload unencoded (RFC 7797). Only
+  # the exact purpose member classifies it; every other unencoded payload stays unclassified.
+  defp classify(%{"alg" => {:string, "EdDSA"}, "b64" => {:boolean, false}}, payload) do
+    with {:ok, {:object, attributes}} <- Json.decode(payload, @bounds),
+         {"purpose", {:string, "federation-envelope"}} <-
+           List.keyfind(attributes, "purpose", 0) do
+      {:ok, :federation_envelope}
+    end
+  end
+
   defp classify(_header, _payload), do: {:error, :unclassified}
 
   defp jws_purpose(header, %{"profile" => {:string, @approval_profile}})
@@ -87,7 +118,7 @@ defmodule BoundedAuthorityReportAdapter.Custody do
   defp jws_purpose(header, %{"profile" => {:string, _profile}}) when header in @content_types,
     do: {:ok, :content_assertion}
 
-  defp jws_purpose({"ES256", "ba+loopback-proof"}, _claims), do: :error
+  defp jws_purpose({"ES256", typ}, _claims) when typ not in @es256_types, do: :error
   defp jws_purpose({_alg, typ}, _claims), do: Map.fetch(@types, typ)
 
   defp encoded_object(encoded) when byte_size(encoded) <= @max_segment do

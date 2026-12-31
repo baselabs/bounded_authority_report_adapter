@@ -482,11 +482,9 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   defp do_sign_grant(grant_input, key_handle, opts) do
     bounds = Map.get(opts, :bounds, %{})
 
-    # The role-attestation gate option is the v1 surface's; the bap-role-attestation/1
-    # profile is Ed25519-bound at schema 1, so no P-256 subject key can be attested under it.
-    # A supplied option FAILS CLOSED rather than being silently ignored (a review finding:
-    # silent acceptance is the wrong failure mode for an unsupportable security option)
-    # checked on the normalized options, so a keyword list carries it exactly as a map does.
+    # The bap-role-attestation/1 profile binds Ed25519 subject keys only, so no P-256 key can
+    # be attested under it. Ignoring the option would drop a check the caller asked for, so
+    # it is refused, from the normalized options in either form.
     if Map.has_key?(opts, :role_attestation) do
       {:error, :invalid_role_attestation}
     else
@@ -747,20 +745,12 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     end
   end
 
-  # ---------------------------------------------------------------------------
-  # The v3 shared signing tail: sign via handle → raw range check → low-S
-  # normalization → verify the NORMALIZED bytes against the resolved key →
-  # assemble through BAP's v3 façade. There is no producer-side backstop
-  # downstream: BAP 0.5.1's v3 assembler accepts any 64-byte signature blob,
-  # so the range/low-S duty is wholly this library's.
+  # The ES256 signing tail: sign through the handle, check the range of r and s, normalize to
+  # low-S, verify the normalized bytes against the snapshot key and assemble. The protocol's
+  # assembler accepts any 64-byte signature, so the range and low-S checks belong here.
   #
-  # The ECDSA verify guard is deliberately independent of BAP's
-  # V3.Es256 (which stays verify-side): equivalence is carried by the
-  # differential-agreement test, and the whole call is rescue/catch-contained
-  # so a raising backend returns the closed error value
-  # (REQ3-SIGNING-backend-reject): including an off-curve key that slipped
-  # past the resolver arithmetic on a stricter backend.
-  # ---------------------------------------------------------------------------
+  # The verification is independent of the protocol's own ES256 verifier, and a test compares
+  # the two. Every backend exception becomes the closed error.
 
   defp sign_and_assemble(snapshot, signing_input, bounds) do
     with {:ok, signature} <- Custody.sign(snapshot, signing_input.message),
@@ -773,11 +763,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     end
   end
 
-  # Decode → RANGE-CHECK THE RAW RETURN → conditional subtraction. The range
-  # check runs BEFORE any arithmetic on `s`: on `s ≥ n` the subtraction
-  # `n − s` goes negative, whose re-encoding is primitive-dependent
-  # (`:binary.encode_unsigned/1` raises; a bit-syntax re-encode silently
-  # wraps): the ordering is what keeps the "never a raise" contract.
+  # The raw r and s are range-checked before any arithmetic: for s >= n the subtraction would
+  # be negative and could not be encoded, which would break the "never a raise" contract.
   defp canonicalize_low_s(<<r::binary-@scalar_bytes, s::binary-@scalar_bytes>>) do
     ri = :binary.decode_unsigned(r)
     si = :binary.decode_unsigned(s)
@@ -995,9 +982,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   end
 
   defp required_grant_audiences(grant_input) do
-    # An IMPROPER list (["a" | :tail]) passes is_list/1 but raises inside
-    # Enum.all?/2: the closed-error contract requires rejecting it as data
-    # (a review finding; the same defect existed on the v1 path).
+    # An improper list (["a" | :tail]) passes is_list/1 and raises inside Enum.all?/2.
     case Map.fetch(grant_input, :audiences) do
       {:ok, audiences} when is_list(audiences) and audiences != [] ->
         if proper_list?(audiences) and Enum.all?(audiences, &is_binary/1),

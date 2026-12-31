@@ -1,7 +1,7 @@
 defmodule BoundedAuthorityReportAdapter.Telemetry do
   @moduledoc """
   Emits and describes value-free signing events for Ed25519 and ES256. The object
-  identifies one of the seven kinds of signed data.
+  names the kind of signed data.
 
   The library emits events but does not attach a handler; an application sees nothing
   until it attaches one (`:telemetry.attach_many/4` or a `Telemetry.Metrics` reporter; the
@@ -60,7 +60,18 @@ defmodule BoundedAuthorityReportAdapter.Telemetry do
     :key_transition,
     :local_loopback_report,
     :content_assertion,
-    :action_approval
+    :action_approval,
+    :offline_grant,
+    :delegated_grant,
+    :budget_window,
+    :budget_assertion,
+    :signed_response,
+    :detached_artifact,
+    :query_projection,
+    :permission_answer,
+    :session_proof,
+    :enforcement_acknowledgment,
+    :terminal_receipt
   ]
   @classes [
     :ok,
@@ -74,8 +85,10 @@ defmodule BoundedAuthorityReportAdapter.Telemetry do
   @doc """
   The closed object axis: one atom per signing object kind.
 
-      iex> BoundedAuthorityReportAdapter.Telemetry.objects()
-      [:report, :anchor, :grant, :key_transition, :local_loopback_report, :content_assertion, :action_approval]
+      iex> :report in BoundedAuthorityReportAdapter.Telemetry.objects()
+      true
+
+  The telemetry reference lists every object with the function that emits it.
   """
   @spec objects() :: [atom()]
   def objects, do: @objects
@@ -164,6 +177,10 @@ defmodule BoundedAuthorityReportAdapter.Telemetry do
   defp classify({:error, :invalid_transition}), do: :invalid_input
   defp classify({:error, :invalid_content_assertion}), do: :invalid_input
   defp classify({:error, :invalid_action_approval}), do: :invalid_input
+  defp classify({:error, :invalid_budget_window}), do: :invalid_input
+  defp classify({:error, :invalid_budget_assertion}), do: :invalid_input
+  defp classify({:error, :invalid_signed_response}), do: :invalid_input
+  defp classify({:error, :invalid_terminal_receipt}), do: :invalid_input
   defp classify({:error, :invalid_key_handle}), do: :invalid_key_handle
   defp classify({:error, :invalid_role_attestation}), do: :invalid_role_attestation
   defp classify({:error, :signing_failed}), do: :signing_failed

@@ -1,9 +1,8 @@
 defmodule BoundedAuthorityReportAdapter.RoleAttestationCorpusTest do
   @moduledoc """
   Executes BAP's COMPLETE packaged role-attestation profile corpus through the dependency.
-  the profile-side acceptance oracle for the 0.6.0 pin (cross-vendor review B2: the RA11
-  gate suite proves the adapter's own gate; this file proves the dependency's attestation
-  verification against the 40 CERTIFIED cases, the `LocalLoopbackCorpusTest` discipline).
+  `SignGrantRoleAttestationTest` covers the adapter's own gate; this file covers the
+  dependency's attestation verification against the 40 certified cases.
 
   Coverage (every certified case, no sampling):
 

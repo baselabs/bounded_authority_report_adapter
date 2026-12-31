@@ -2,14 +2,14 @@ defmodule BoundedAuthorityReportAdapter.TestKeys do
   alias BoundedAuthorityProtocol.V1.Jwk
 
   @moduledoc """
-  TEST-ONLY keypair fixtures + an issuer-side grant-signing helper for RA1's
-  round-trip test.
+  TEST-ONLY keypair fixtures + an issuer-side grant-signing helper for
+  the round-trip tests.
 
-  The adapter is the HOLDER: it never signs a grant. But RA1's round-trip test
+  The adapter is the HOLDER: it never signs a grant. But a round-trip test
   needs an **issuer-signed** grant compact to feed `sign_report/3`, so the TEST
   plays the issuer here (mirrors BAP's own `corpus_test.exs:signed_grant_compact/1`).
   This is test-only code: the adapter's `lib/` never calls `grant_signing_input`
-  (the proof-only-sign tripwire in `sign_report_test.exs` enforces that).
+  (`sign_report_test.exs` enforces that).
 
   Compiled only in `:test` (via `mix.exs` `elixirc_paths`).
   """
@@ -29,14 +29,14 @@ defmodule BoundedAuthorityReportAdapter.TestKeys do
   def holder_keypair, do: ed25519_keypair(<<2::256>>)
 
   @doc """
-  Builds an issuer-signed grant compact (the fixture RA1's round-trip feeds to
+  Builds an issuer-signed grant compact (the fixture passed to
   `sign_report/3` as `report.grant_compact`). The grant binds to the supplied
   holder thumbprint (raw 32 bytes) via `cnf.jkt`.
 
   Mirrors BAP `corpus_test.exs:signed_grant_compact/1`. The timestamps
   (`issued_at`/`not_before`/`expires_at`) are pinned so the test can pin the
-  proof's `issued_at` + the verifier's `evaluation_time` into the grant's window
-  (plan-review Finding 1: the grant + proof time windows must overlap).
+  proof's `issued_at` + the verifier's `evaluation_time` into the grant's window: the grant and
+  proof time windows must overlap.
   """
   def issuer_signed_grant_compact(holder_thumbprint_raw, opts \\ []) do
     {issuer_pub, issuer_priv} = issuer_keypair()
@@ -44,7 +44,7 @@ defmodule BoundedAuthorityReportAdapter.TestKeys do
     grant = %V1.Grant{
       key_id: "issuer-2026-07",
       issuer: "https://issuer.example.test",
-      grant_id: "urn:example:grant:ra1-test",
+      grant_id: "urn:example:grant:round-trip",
       audiences: ["https://verifier.example.test"],
       issued_at: Keyword.get(opts, :issued_at, 1_000),
       not_before: Keyword.get(opts, :not_before, 1_000),
@@ -79,7 +79,7 @@ defmodule BoundedAuthorityReportAdapter.TestKeys do
 
   # ------------------------------------------------------------------
   # v3 (BAP3-ES256-SHA256) fixtures: EC P-256 keys and the issuer-side
-  # v3 grant builder (ADR-0021). The adapter's lib/ never calls
+  # v3 grant builder. The adapter's lib/ never calls
   # `grant_signing_input`; these mirror BAP's own corpus minting.
   # ------------------------------------------------------------------
 
@@ -119,7 +119,7 @@ defmodule BoundedAuthorityReportAdapter.TestKeys do
   @doc """
   Signs `message` with a P-256 private key in the v3 wire form: RFC 7518 §3.4
   raw `r || s` (exactly 64 bytes) with low-S normalization: the producing
-  posture ADR-0021 Decision 4 pins. OTP `:crypto.sign/5` emits DER; this
+  form. OTP `:crypto.sign/5` emits DER; this
   converts and normalizes (test-only issuer/reference path).
   """
   def ec_sign_raw_low_s(message, private_key) do

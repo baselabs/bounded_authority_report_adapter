@@ -1,0 +1,431 @@
+<!-- livebook:{"persist_outputs":true} -->
+
+# Files, queries and responses
+
+Use this notebook to sign a file, a query, a response and the last entry of a delegated task. The
+receiver's checks show what a changed byte or a value above the grant's limit does.
+
+Open this file in [Livebook](https://livebook.dev) and choose **Run all**. Check
+[Compatibility](../../topics/reference/compatibility.md) and allow access to Hex.
+
+```elixir
+Mix.install([{:bounded_authority_report_adapter, "== 2.1.0"}])
+
+"2.1.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
+:installed
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:installed
+```
+
+## Local key custody
+
+This is an actual OTP process holding freshly generated demonstration keys. Handles carry public metadata and opaque process/key references; private bytes never enter an adapter call. It demonstrates callbacks and conversion, not a remote HSM’s security or availability. Every key is discarded when the process stops.
+
+```elixir
+defmodule Demo.Custody do
+  use GenServer
+
+  alias BoundedAuthorityReportAdapter.Custody
+
+  def start_link, do: GenServer.start_link(__MODULE__, %{})
+  def new(pid, suite, key_id, purposes), do: GenServer.call(pid, {:new, suite, key_id, purposes})
+
+  def snapshot(%{custody: pid, reference: reference}),
+    do: GenServer.call(pid, {:snapshot, reference}, 5_000)
+
+  def sign({pid, reference}, purpose, message),
+    do: GenServer.call(pid, {:sign, reference, purpose, message}, 5_000)
+
+  @impl true
+  def init(keys), do: {:ok, keys}
+
+  @impl true
+  def handle_call({:new, suite, key_id, purposes}, _from, keys) do
+    {public, private} =
+      case suite do
+        :ed25519 -> :crypto.generate_key(:eddsa, :ed25519)
+        :p256 -> :crypto.generate_key(:ecdh, :prime256v1)
+      end
+
+    reference = make_ref()
+    key = %{custody: self(), reference: reference, key_id: key_id, public: public}
+    {:reply, key, Map.put(keys, reference, {suite, key_id, public, purposes, private})}
+  end
+
+  def handle_call({:snapshot, reference}, _from, keys) do
+    result =
+      case Map.fetch(keys, reference) do
+        {:ok, {_suite, key_id, public, purposes, _private}} ->
+          {:ok, {key_id, public, purposes, {self(), reference}}}
+
+        :error ->
+          {:error, :unknown_version}
+      end
+
+    {:reply, result, keys}
+  end
+
+  def handle_call({:sign, reference, purpose, message}, _from, keys) do
+    result =
+      with {:ok, {suite, _key_id, _public, allowed, private}} <- Map.fetch(keys, reference),
+           true <- purpose in allowed,
+           {:ok, ^purpose} <- Custody.purpose(message) do
+        {:ok, sign_bytes(suite, message, private)}
+      else
+        _ -> {:error, :purpose_mismatch}
+      end
+
+    {:reply, result, keys}
+  end
+
+  defp sign_bytes(:ed25519, message, private),
+    do: :crypto.sign(:eddsa, :none, message, [private, :ed25519])
+
+  defp sign_bytes(:p256, message, private),
+    do: :crypto.sign(:ecdsa, :sha256, message, [private, :prime256v1])
+end
+
+defmodule Demo.Ed25519Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference), do: Demo.Custody.sign(reference, purpose, message)
+end
+
+defmodule Demo.P256Handle do
+  @behaviour BoundedAuthorityReportAdapter
+
+  @n 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+  @impl true
+  defdelegate key_snapshot(handle), to: Demo.Custody, as: :snapshot
+
+  @impl true
+  def sign(purpose, message, reference) do
+    with {:ok, der} <- Demo.Custody.sign(reference, purpose, message),
+         {:ok, <<r::unsigned-big-256, s::unsigned-big-256>>} <-
+           BoundedAuthorityProtocol.Es256.der_to_raw(der) do
+      # Exercise the adapter's normalization with a valid high-S signature.
+      high_s = if s > div(@n, 2), do: s, else: @n - s
+      {:ok, <<r::unsigned-big-256, high_s::unsigned-big-256>>}
+    end
+  end
+end
+
+{:ok, custody} = Demo.Custody.start_link()
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[Demo.Custody, Demo.Ed25519Handle, Demo.P256Handle]
+```
+
+```elixir
+alias BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact
+alias BoundedAuthorityProtocol.{QueryProjection, V1, V2}
+alias BoundedAuthorityProtocol.SignedResponse.V1, as: SignedResponse
+alias BoundedAuthorityReportAdapter, as: Adapter
+
+[DetachedArtifact, QueryProjection, SignedResponse, V1, V2, Adapter]
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[
+  BoundedAuthorityProtocol.ApplicationProfile.DetachedArtifact,
+  BoundedAuthorityProtocol.QueryProjection,
+  BoundedAuthorityProtocol.SignedResponse.V1,
+  BoundedAuthorityProtocol.V1,
+  BoundedAuthorityProtocol.V2,
+  BoundedAuthorityReportAdapter
+]
+```
+
+## The keys and the grant
+
+The grant is a contract-major-2 grant, so it can limit a number in the file.
+
+```elixir
+now = System.system_time(:second)
+
+handle = fn key_id, purposes ->
+  {Demo.Ed25519Handle, Demo.Custody.new(custody, :ed25519, key_id, purposes)}
+end
+
+public_key = fn {_module, key} -> key.public end
+
+historical = fn {_module, key} ->
+  %V1.HistoricalPublicKey{
+    key_id: key.key_id,
+    public_key: key.public,
+    valid_from: now - 3_600,
+    valid_before: now + 86_400
+  }
+end
+
+issuer = handle.("issuer-key-1", [:grant])
+holder = handle.("holder-key-1", [:artifact_proof])
+responder = handle.("responder-key-1", [:signed_response])
+task_host = handle.("task-host-key-1", [:federation_envelope])
+
+{:ok, holder_thumbprint} = Adapter.public_key_thumbprint(public_key.(holder))
+
+{:ok, %{grant: grant}} =
+  Adapter.V2.sign_grant(
+    %{
+      issuer: "https://issuer.example",
+      grant_id: "urn:example:grant:records",
+      audiences: ["https://records.example"],
+      issued_at: now,
+      not_before: now,
+      expires_at: now + 3_600,
+      holder_thumbprint: holder_thumbprint,
+      operations: [
+        %V2.Operation{
+          name: "record_measurement",
+          selectors: [{:lte, ["celsius"], {:integer, 25}}]
+        },
+        %V2.Operation{name: "query", selectors: [{:equals, ["resource"], {:string, "records"}}]}
+      ]
+    },
+    issuer
+  )
+
+{:ok, decoded} = V2.decode_grant(grant, %{})
+Enum.map(decoded.operations, & &1.name)
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+["record_measurement", "query"]
+```
+
+## Sign a file
+
+The proof covers the digest of the exact bytes and the arguments read from them.
+
+```elixir
+sign_file = fn artifact, invocation_id ->
+  {:ok, arguments} = V1.Json.decode(artifact)
+  {:ok, digest} = DetachedArtifact.artifact_digest(artifact, %{})
+
+  {:ok, signed} =
+    Adapter.sign_detached_artifact(
+      %{
+        grant_compact: grant,
+        invocation_id: invocation_id,
+        operation: "record_measurement",
+        cast_arguments: arguments,
+        artifact_digest: digest,
+        artifact_format: "urn:example:measurement-json:v1"
+      },
+      holder,
+      %{issued_at: now}
+    )
+
+  {signed, arguments, digest}
+end
+
+{_module, issuer_key} = issuer
+
+expect_file = fn arguments, digest, invocation_id ->
+  %DetachedArtifact.ExpectedArtifact{
+    trusted_issuer: %V1.TrustedIssuer{key_id: issuer_key.key_id, public_key: issuer_key.public},
+    issuer: "https://issuer.example",
+    audience: "https://records.example",
+    invocation_id: invocation_id,
+    operation: "record_measurement",
+    cast_arguments: arguments,
+    artifact_digest: digest,
+    artifact_format: "urn:example:measurement-json:v1",
+    evaluation_time: now,
+    clock_skew: 0,
+    proof_max_age: 300,
+    nonce: :not_required,
+    bounds: %{}
+  }
+end
+
+credentials = fn signed -> %V1.Credentials{grant: signed.grant, proof: signed.proof} end
+
+file_id = "1b2c3d4e-5f60-4a1b-8c2d-3e4f5a6b7c8d"
+{signed_file, arguments, digest} = sign_file.(~s({"celsius":21}), file_id)
+expected_file = expect_file.(arguments, digest, file_id)
+{:ok, file_facts} = DetachedArtifact.check_envelope(credentials.(signed_file), expected_file)
+{:ok, changed_digest} = DetachedArtifact.artifact_digest(~s({"celsius":21}\n), %{})
+
+hot_id = "5f607182-93a4-4b5c-8d6e-7f8091a2b3c4"
+{signed_hot, hot_arguments, hot_digest} = sign_file.(~s({"celsius":35}), hot_id)
+
+{
+  file_facts.authorization,
+  DetachedArtifact.check_envelope(credentials.(signed_file), %{
+    expected_file
+    | artifact_digest: changed_digest
+  }),
+  DetachedArtifact.check_envelope(
+    credentials.(signed_hot),
+    expect_file.(hot_arguments, hot_digest, hot_id)
+  )
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:not_evaluated, {:error, :invalid}, {:error, :invalid}}
+```
+
+One added byte changes the digest, so the receiver refuses the file. The adapter signs the second
+file although 35 is above the grant's limit of 25. The receiver compares the arguments with the grant
+and refuses it.
+
+## Sign a query
+
+Resolve names, defaults and types first. The function returns the exact bytes to send.
+
+```elixir
+query = %QueryProjection.NormalizedQuery{
+  resource: "records",
+  field: "search",
+  arguments: {:object, []},
+  filter: {:array, [{:string, "true"}]},
+  selections: {:array, [{:array, [{:string, "id"}]}]},
+  sort: {:array, []},
+  page: {:object, []}
+}
+
+query_id = "2c3d4e5f-6071-4b2c-9d3e-4f5a6b7c8d9e"
+
+{:ok, signed_query} =
+  Adapter.sign_query_projection(
+    %{grant_compact: grant, invocation_id: query_id, operation: "query", query: query},
+    holder,
+    %{issued_at: now}
+  )
+
+{:ok, projection} = QueryProjection.decode(signed_query.artifact, %{})
+{:ok, ^projection} = QueryProjection.project(query, %{})
+{:ok, query_digest} = DetachedArtifact.artifact_digest(signed_query.artifact, %{})
+
+expected_query = %{
+  expect_file.(projection, query_digest, query_id)
+  | operation: "query",
+    artifact_format: "io.bounded-authority/query-projection"
+}
+
+{:ok, query_facts} = DetachedArtifact.check_envelope(credentials.(signed_query), expected_query)
+{:ok, wider} = QueryProjection.project(%{query | resource: "payroll"}, %{})
+
+{
+  query_facts.authorization,
+  DetachedArtifact.check_envelope(credentials.(signed_query), %{
+    expected_query
+    | cast_arguments: wider
+  })
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:not_evaluated, {:error, :invalid}}
+```
+
+## Sign a response
+
+The responder signs the status, the content and digests that the host defines.
+
+```elixir
+request_digest = :crypto.hash(:sha256, "the request that the host authenticated")
+context_digest = :crypto.hash(:sha256, "application/json records.example/measurements")
+
+{:ok, %{signed_response: response}} =
+  Adapter.sign_signed_response(
+    %{
+      iss: "https://records.example",
+      aud: "urn:example:requester:sensor-1",
+      iat: now,
+      status: 201,
+      request_digest: request_digest,
+      content: ~s({"stored":true}),
+      context_digest: context_digest,
+      provenance: ["records.example/measurements"]
+    },
+    responder
+  )
+
+expected_response = %SignedResponse.ExpectedSignedResponse{
+  responder: historical.(responder),
+  issuer: "https://records.example",
+  audience: "urn:example:requester:sensor-1",
+  request_digest: request_digest,
+  status: 201,
+  content: ~s({"stored":true}),
+  context_digest: context_digest,
+  bounds: %{}
+}
+
+{:ok, _facts} = SignedResponse.verify_response(response, expected_response)
+SignedResponse.verify_response(response, %{expected_response | content: ~s({"stored":false})})
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{:error, :invalid}
+```
+
+## Close a delegated task
+
+The host builds the federation envelope with the
+[`agent_blueprint_protocol`](https://hex.pm/packages/agent_blueprint_protocol) package and passes its
+content digest here. A key without the `:federation_envelope` purpose is refused.
+
+```elixir
+envelope_digest = :crypto.hash(:sha256, "the canonical envelope without signatures")
+tagged_digest = "sha-256:" <> Base.url_encode64(envelope_digest, padding: false)
+
+{:ok, %{signature: {:object, members}}} =
+  Adapter.sign_terminal_receipt(%{content_digest: tagged_digest}, task_host, %{issued_at: now})
+
+{
+  Enum.map(members, &elem(&1, 0)),
+  Adapter.sign_terminal_receipt(%{content_digest: tagged_digest}, responder)
+}
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+{["protected", "signed_attributes", "signature"], {:error, :invalid_key_handle}}
+```
+
+## Clean up
+
+```elixir
+:ok = GenServer.stop(custody)
+false = Process.alive?(custody)
+:clean
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+:clean
+```
+
+Continue with [the how-to guide](../../how-to/files-queries-and-responses.md),
+[key custody](../../topics/concepts/key-custody.md) and
+[errors](../../topics/reference/errors.md).

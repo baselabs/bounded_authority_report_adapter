@@ -27,7 +27,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicyTest do
 
   test "implementation-lifecycle names and contract lookalikes are rejected" do
     for fixture <- [
-          %{path: "lib/bounded_authority_report_adapter/v2.ex", kind: :path, name: "v2"},
+          %{path: "lib/bounded_authority_report_adapter/v4.ex", kind: :path, name: "v4"},
           %{path: "lib/bounded_authority_report_adapter.ex", kind: :module, name: "SignerV2"},
           %{
             path: "lib/bounded_authority_report_adapter.ex",
@@ -47,7 +47,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicyTest do
           %{
             path: "lib/bounded_authority_report_adapter.ex",
             kind: :external_wire_module,
-            name: "BoundedAuthorityProtocol.V2"
+            name: "BoundedAuthorityProtocol.V4"
           },
           %{
             path: "lib/example.ex",

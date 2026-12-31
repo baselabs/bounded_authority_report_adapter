@@ -20,6 +20,24 @@ defmodule BoundedAuthorityReportAdapter.ErrorTypesTest do
     end
   end
 
+  test "the two budget signers share one error shape" do
+    expected =
+      BoundedAuthorityReportAdapter
+      |> error_terms(:budget_window_sign_error)
+      |> Enum.map(fn
+        :invalid_budget_window -> :invalid_budget_assertion
+        error -> error
+      end)
+      |> Enum.sort()
+
+    assert error_terms(BoundedAuthorityReportAdapter, :budget_assertion_sign_error) == expected
+  end
+
+  test "terminal receipt errors are exactly the closed input and custody errors" do
+    assert error_terms(BoundedAuthorityReportAdapter, :terminal_receipt_sign_error) ==
+             Enum.sort([:invalid_terminal_receipt, :invalid_key_handle, :signing_failed])
+  end
+
   test "V3.sign_grant/3 refuses the role-attestation option with an error its type declares" do
     for opts <- [%{role_attestation: nil}, [role_attestation: nil]] do
       assert {:error, reason} = V3.sign_grant(%{}, {NoSuchHandle, :ref}, opts)

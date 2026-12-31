@@ -1,10 +1,9 @@
 defmodule BoundedAuthorityReportAdapter.SignReportTest do
   @moduledoc """
-  The RA1 envelope-sign test suite: the enforcement for the C1 (proof-only-
-  signing), key-never-leaves, and no-canonical-bytes-fork invariants, plus the
-  round-trip acceptance proof.
+  The `sign_report/3` suite: only the proof is signed, the key never leaves the
+  handle, the signed bytes are the protocol's own, and the envelope verifies.
 
-  ## Contract learnings baked into the fixtures (discovered building this suite)
+  ## What the fixtures rely on
 
     * `cast_arguments` must be in BAP's **tagged** `Json.value()` form
       (`{:object, members}`, `{:string, _}`, `{:integer, _}`, ...), NOT a raw
@@ -14,7 +13,7 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
       list: `verify_proof_parsed` checks the operation is authorized by the
       grant (`unique_operation` + `Selector.match_all`).
     * The grant's time window (`nbf`/`exp`) and the proof's `iat` must overlap
-      the verifier's `evaluation_time` (plan-review Finding 1).
+      the verifier's `evaluation_time`.
   """
 
   use ExUnit.Case, async: true
@@ -74,7 +73,7 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
     }
   end
 
-  describe "the round-trip (RA1 acceptance clause 1)" do
+  describe "the round-trip" do
     test "an envelope signed through the adapter verifies cleanly via check_envelope/2" do
       report = build_report()
       issuer_pub = issuer_pub()
@@ -92,7 +91,7 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
     end
 
     test "the default-generated proof_id (a UUID v4, not pinned) verifies green" do
-      # Closes the coverage gap flagged by the correctness closeout lens: the
+      # The
       # round-trip above pins a fixed proof_id via opts; this one omits :proof_id
       # so the adapter's generate_uuid/0 default flows through check_envelope,
       # exercising that the generated jti satisfies BAP's valid_identifier? gate.
@@ -112,7 +111,7 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
     end
   end
 
-  describe "C1 enforcement: the adapter signs ONLY the proof (never the grant)" do
+  describe "the adapter signs ONLY the proof (never the grant)" do
     # The protected mutation: if the adapter reverted to signing the grant too,
     # sign/3 would be called twice (once for grant, once for proof). This test
     # counts sign/3 calls and asserts exactly ONE. A regression that re-signs
@@ -247,10 +246,8 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
                })
     end
 
-    # Cross-vendor round 2 (blocking): custody callback rescued exceptions but not
-    # exit/throw: a production HSM/key-server callback that times out (a
-    # GenServer.call timeout = an :exit) crashed the caller instead of returning
-    # {:error, _}. The catch clauses now contain exits + throws.
+    # A custody callback that times out (a GenServer.call timeout is an :exit) must return a
+    # closed error and must not crash the caller.
     test "a callback that exit/1s yields {:error, :invalid_key_handle}, not a crash" do
       report = build_report()
       exiting_handle = {ExitingKeyHandle, :x}
@@ -259,11 +256,8 @@ defmodule BoundedAuthorityReportAdapter.SignReportTest do
                BoundedAuthorityReportAdapter.sign_report(report, exiting_handle, %{})
     end
 
-    # Cross-vendor round 2 (should-fix): sign_via_handle validated only 64-byte
-    # length, never that the signature verifies against the resolved public key.
-    # A wrong-key sign (key_snapshot/1 returns key A, sign/3 uses key B) produced
-    # a {pub_A, sig_B} envelope returned as {:ok, _}: false success. The
-    # adapter now verifies the signature against the public key before accepting.
+    # When key_snapshot/1 returns key A and sign/3 uses key B, the envelope would not verify.
+    # The adapter checks the signature against the public key before it returns.
     test "a signature signed with the wrong key yields {:error, :signing_failed}" do
       report = build_report()
       wrong_key_handle = {WrongKeyHandle, TestKeys.holder_keypair()}

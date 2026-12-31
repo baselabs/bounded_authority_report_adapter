@@ -10,7 +10,7 @@ defmodule BoundedAuthorityReportAdapter.NotebookRunner do
   def run!([mode]) when mode in ["--local", "--published"] do
     root = Path.expand("..", __DIR__)
     notebooks = NotebookSupport.registry!(root)
-    temporary = Path.join(System.tmp_dir!(), "bara-notebooks-#{System.pid()}")
+    temporary = Path.join(System.tmp_dir!(), "adapter-notebooks-#{System.pid()}")
     File.mkdir!(temporary)
 
     try do
