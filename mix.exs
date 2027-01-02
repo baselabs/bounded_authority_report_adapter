@@ -2,7 +2,7 @@ defmodule BoundedAuthorityReportAdapter.MixProject do
   use Mix.Project
 
   @version "2.1.0"
-  @protocol_release {:bounded_authority_protocol, "~> 2.1"}
+  @protocol_release {:bounded_authority_protocol, "~> 2.3"}
   @source_url "https://github.com/baselabs/bounded_authority_report_adapter"
 
   def project do

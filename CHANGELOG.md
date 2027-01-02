@@ -10,6 +10,10 @@ All notable changes to `bounded_authority_report_adapter` are documented here. S
 - Require an ES256 issuer role attestation before signing a contract-major-3 grant with
   `BoundedAuthorityReportAdapter.V3.sign_attested_grant/3`.
 
+### Changed
+
+- Require `bounded_authority_protocol` `~> 2.3`.
+
 ## [2.1.0]: 2026-12-31
 
 This release adds signers for contract-major 2 and for the profiles of protocol 2.1.0. The existing

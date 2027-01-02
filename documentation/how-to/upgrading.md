@@ -4,6 +4,12 @@ Use this guide to update an existing adapter integration. Follow the steps for t
 boundaries you cross. See [Compatibility](../topics/reference/compatibility.md) for current
 requirements and [CHANGELOG](../../CHANGELOG.md) for the release history.
 
+## Upgrading to 2.2
+
+Set the adapter dependency to `~> 2.2`. If your app declares the protocol directly,
+use a requirement that admits the [supported protocol range](../topics/reference/compatibility.md).
+Update your lock with `mix deps.update bounded_authority_report_adapter bounded_authority_protocol`.
+
 ## Upgrading to 2.1
 
 Set the adapter dependency to `~> 2.1` and run
