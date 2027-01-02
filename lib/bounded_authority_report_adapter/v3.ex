@@ -521,14 +521,16 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
   defp sign_grant_with_options(grant_input, key_handle, opts, attested?) do
     Telemetry.sign_span(:grant, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_grant, :grant) do
-        if Map.has_key?(opts, :role_attestation) == attested? do
-          do_sign_grant(grant_input, key_handle, opts)
-        else
-          {:error, :invalid_role_attestation}
-        end
-      end
+      with {:ok, opts} <- normalize_opts(opts, :invalid_grant, :grant),
+           :ok <- check_attestation_option(opts, attested?),
+           do: do_sign_grant(grant_input, key_handle, opts)
     end)
+  end
+
+  defp check_attestation_option(opts, attested?) do
+    if Map.has_key?(opts, :role_attestation) == attested?,
+      do: :ok,
+      else: {:error, :invalid_role_attestation}
   end
 
   defp do_sign_grant(grant_input, key_handle, opts) do
