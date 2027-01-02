@@ -33,7 +33,7 @@ protocol package and owns trust, replay protection, revocation and execution pol
 
 ## Install
 
-Add `{:bounded_authority_report_adapter, "~> 2.1"}` to `deps/0` in `mix.exs`, then
+Add `{:bounded_authority_report_adapter, "~> 2.2"}` to `deps/0` in `mix.exs`, then
 run `mix deps.get`.
 
 ## Sign one request

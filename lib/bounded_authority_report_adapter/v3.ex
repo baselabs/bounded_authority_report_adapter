@@ -512,6 +512,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   #=> {:error, :invalid_role_attestation}
   ```
   """
+  @doc since: "2.2.0"
   @spec sign_attested_grant(grant_input(), key_handle(), attested_grant_opts() | keyword()) ::
           {:ok, grant_compact()} | {:error, grant_sign_error()}
   def sign_attested_grant(grant_input, key_handle, opts) do

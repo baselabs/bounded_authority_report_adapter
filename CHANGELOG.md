@@ -3,7 +3,9 @@
 All notable changes to `bounded_authority_report_adapter` are documented here. See
 [Upgrading](documentation/how-to/upgrading.md) for what a caller must change.
 
-## [Unreleased]
+## [2.2.0]: 2027-01-02
+
+Existing functions, results and signed bytes are unchanged.
 
 ### Added
 

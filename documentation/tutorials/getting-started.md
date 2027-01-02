@@ -7,7 +7,7 @@ Elixir blocks after installation in order in one `iex -S mix` session.
 ## Install
 
 ```elixir
-{:bounded_authority_report_adapter, "~> 2.1"}
+{:bounded_authority_report_adapter, "~> 2.2"}
 ```
 
 Add that line to `deps/0` in `mix.exs` and run `mix deps.get`. See

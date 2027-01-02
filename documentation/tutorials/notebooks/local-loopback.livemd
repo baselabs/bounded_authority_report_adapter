@@ -10,9 +10,9 @@ Open this file in [Livebook](https://livebook.dev) and choose **Run all**. Check
 [Compatibility](../../topics/reference/compatibility.md) and allow access to Hex.
 
 ```elixir
-Mix.install([{:bounded_authority_report_adapter, "== 2.1.0"}])
+Mix.install([{:bounded_authority_report_adapter, "== 2.2.0"}])
 
-"2.1.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
+"2.2.0" = to_string(Application.spec(:bounded_authority_report_adapter, :vsn))
 :installed
 ```
 
