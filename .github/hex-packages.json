@@ -54,6 +54,7 @@
       "lib/bounded_authority_report_adapter/ed25519_signer.ex",
       "lib/bounded_authority_report_adapter/options.ex",
       "lib/bounded_authority_report_adapter/profile_signer.ex",
+      "lib/bounded_authority_report_adapter/role_attestation_gate.ex",
       "lib/bounded_authority_report_adapter/telemetry.ex",
       "lib/bounded_authority_report_adapter/v2.ex",
       "lib/bounded_authority_report_adapter/v3.ex",
