@@ -26,9 +26,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
     * **Content assertions and action approvals.** These use the ES256 content-assertion
       profile and call `key_snapshot/1` to pin the signing key version.
     * **Local loopback.** Use the Ed25519 local-loopback profile.
-    * **No role-attestation gate.** `sign_grant/3` here refuses the `:role_attestation`
-      option with `{:error, :invalid_role_attestation}` instead of ignoring it, because
-      the role-attestation profile binds Ed25519 keys only.
+    * **Issuer role attestations.** Use `sign_attested_grant/3` to require an ES256
+      role attestation. `sign_grant/3` refuses the `:role_attestation` option.
 
   A contract-major-3 proof pairs only with a contract-major-3 grant: `sign_report/3` here
   refuses any other grant with `{:error, :invalid_report}`, as the major-1 surface does in
@@ -85,22 +84,20 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   {:ok, {_, ec_holder_public, _, _}} = MyApp.DevP256Key.key_snapshot({:holder, "ec-holder-key-1"})
   {:ok, ec_holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(ec_holder_public)
 
-  {:ok, %{grant: ec_grant}} =
-    BoundedAuthorityReportAdapter.V3.sign_grant(
-      %{
-        issuer: "https://issuer.example",
-        grant_id: "urn:example:grant:inspections-1",
-        audiences: ["https://maintenance.example"],
-        issued_at: now,
-        not_before: now,
-        expires_at: now + 3600,
-        holder_thumbprint: ec_holder_thumbprint,
-        operations: [
-          %BoundedAuthorityProtocol.V3.Operation{name: "schedule_inspection", selectors: [:all]}
-        ]
-      },
-      ec_issuer
-    )
+  ec_grant_input = %{
+    issuer: "https://issuer.example",
+    grant_id: "urn:example:grant:inspections-1",
+    audiences: ["https://maintenance.example"],
+    issued_at: now,
+    not_before: now,
+    expires_at: now + 3600,
+    holder_thumbprint: ec_holder_thumbprint,
+    operations: [
+      %BoundedAuthorityProtocol.V3.Operation{name: "schedule_inspection", selectors: [:all]}
+    ]
+  }
+
+  {:ok, %{grant: ec_grant}} = BoundedAuthorityReportAdapter.V3.sign_grant(ec_grant_input, ec_issuer)
   ```
 
   `BoundedAuthorityProtocol.V3`'s verify functions take the same input structs as
@@ -115,6 +112,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   alias BoundedAuthorityReportAdapter.ContentSigner
   alias BoundedAuthorityReportAdapter.Custody
   alias BoundedAuthorityReportAdapter.Options
+  alias BoundedAuthorityReportAdapter.RoleAttestationGate
   alias BoundedAuthorityReportAdapter.Telemetry
 
   import Bitwise
@@ -231,10 +229,27 @@ defmodule BoundedAuthorityReportAdapter.V3 do
 
   @typedoc """
   Issuer-side options with optional `:bounds`, using the shared limits and keyword-list
-  rules of `t:BoundedAuthorityReportAdapter.opts/0`. This suite has no role-attestation
-  gate; any `:role_attestation` option returns `:invalid_role_attestation`.
+  rules of `t:BoundedAuthorityReportAdapter.opts/0`. Use `sign_attested_grant/3` for
+  issuer-role verification.
   """
   @type grant_opts :: %{
+          optional(:bounds) => V1.Bounds.t() | map()
+        }
+
+  @typedoc """
+  Options for an attested grant. `:role_attestation` contains the ES256 compact, the
+  trusted P-256 attestor and optional Unix-second `:now`. Both the options and the
+  nested attestation may be keyword lists. `:bounds` applies to both the attestation
+  and the grant.
+  """
+  @type attested_grant_opts :: %{
+          required(:role_attestation) =>
+            %{
+              required(:compact) => binary(),
+              required(:attestor) => V1.HistoricalPublicKey.t(),
+              optional(:now) => integer()
+            }
+            | keyword(),
           optional(:bounds) => V1.Bounds.t() | map()
         }
 
@@ -247,8 +262,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   @typedoc """
   The closed errors and meanings of `t:BoundedAuthorityReportAdapter.grant_sign_error/0`,
   with the P-256 key and raw-signature differences in `t:sign_error/0`.
-  `:invalid_role_attestation` means the option was present: this suite has no
-  role-attestation gate and refuses it instead of ignoring it.
+  `:invalid_role_attestation` means `sign_grant/3` received the option, or
+  `sign_attested_grant/3` received no valid issuer attestation for the snapshot key.
   """
   @type grant_sign_error ::
           :invalid_grant
@@ -423,8 +438,8 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   `BoundedAuthorityProtocol.V3.verify_grant/3`, or with a holder proof through
   `BoundedAuthorityProtocol.V3.check_envelope/2`.
 
-  The key version must allow `:grant`. The grant header uses the snapshot's key id.
-  The Ed25519 role-attestation option applies only to the major-1 suite.
+  The key version must allow `:grant`. The grant header uses the snapshot's key ID.
+  Use `sign_attested_grant/3` to require evidence of the issuer role.
 
   ## Parameters
 
@@ -443,8 +458,7 @@ defmodule BoundedAuthorityReportAdapter.V3 do
       invalid options (see "Options" in `BoundedAuthorityReportAdapter`).
     * `:invalid_key_handle`: the handle is not a `{module, term}` pair, has no
       `key_snapshot/1`, or returned a malformed snapshot or one that lacks `:grant`.
-    * `:invalid_role_attestation`: `opts` contains `:role_attestation` (as a map key or a
-      keyword), whatever its value. The option is refused here, not ignored.
+    * `:invalid_role_attestation` when `opts` contains `:role_attestation` with any value.
     * `:signing_failed`: as for `sign_report/3` on this surface.
     * `{:producer_error, :invalid}`: the protocol package refused the grant. With protocol
       1.0 this includes a selector value or range bound (`lte`, `gte`) that holds a
@@ -473,29 +487,58 @@ defmodule BoundedAuthorityReportAdapter.V3 do
   @spec sign_grant(grant_input(), key_handle(), grant_opts() | keyword()) ::
           {:ok, grant_compact()} | {:error, grant_sign_error()}
   def sign_grant(grant_input, key_handle, opts \\ %{}) do
+    sign_grant_with_options(grant_input, key_handle, opts, false)
+  end
+
+  @doc """
+  Signs a contract-major-3 grant after verifying an ES256 attestation of the issuer role.
+
+  Takes the same grant input, P-256 key handle and optional `:bounds` as `sign_grant/3`.
+  Pass the `bap-role-attestation-es256/1` compact and the trusted attestor as `:compact`
+  and `:attestor` in the required `:role_attestation` option. The attestor is a
+  `BoundedAuthorityProtocol.V1.HistoricalPublicKey` with a P-256 public key and validity
+  window. Set `:now` to the verification time in Unix seconds. It defaults to the
+  current time.
+
+  The adapter checks the attestation against the key ID and public key from the same
+  snapshot it uses to sign. A missing, malformed or refused attestation or a role other
+  than `"issuer"` returns `{:error, :invalid_role_attestation}` before `sign/3` is called.
+  The function uses the `:grant` purpose and returns the same result as `sign_grant/3`.
+  See [An attested issuer role](grants-and-roles.html#an-attested-issuer-role) for a
+  complete signing example.
+
+  ```elixir
+  BoundedAuthorityReportAdapter.V3.sign_attested_grant(ec_grant_input, ec_issuer, %{})
+  #=> {:error, :invalid_role_attestation}
+  ```
+  """
+  @spec sign_attested_grant(grant_input(), key_handle(), attested_grant_opts() | keyword()) ::
+          {:ok, grant_compact()} | {:error, grant_sign_error()}
+  def sign_attested_grant(grant_input, key_handle, opts) do
+    sign_grant_with_options(grant_input, key_handle, opts, true)
+  end
+
+  defp sign_grant_with_options(grant_input, key_handle, opts, attested?) do
     Telemetry.sign_span(:grant, fn ->
-      with {:ok, opts} <- normalize_opts(opts, :invalid_grant, :grant),
-           do: do_sign_grant(grant_input, key_handle, opts)
+      with {:ok, opts} <- normalize_opts(opts, :invalid_grant, :grant) do
+        if Map.has_key?(opts, :role_attestation) == attested? do
+          do_sign_grant(grant_input, key_handle, opts)
+        else
+          {:error, :invalid_role_attestation}
+        end
+      end
     end)
   end
 
   defp do_sign_grant(grant_input, key_handle, opts) do
     bounds = Map.get(opts, :bounds, %{})
 
-    # The bap-role-attestation/1 profile binds Ed25519 subject keys only, so no P-256 key can
-    # be attested under it. Ignoring the option would drop a check the caller asked for, so
-    # it is refused, from the normalized options in either form.
-    if Map.has_key?(opts, :role_attestation) do
-      {:error, :invalid_role_attestation}
-    else
-      with {:ok, %{key_id: key_id} = snapshot} <-
-             Custody.snapshot(key_handle, :p256, :grant),
-           {:ok, grant} <- build_grant(grant_input, key_id),
-           {:ok, signing_input} <- produce_grant_signing_input(grant, bounds),
-           {:ok, grant_compact} <-
-             sign_and_assemble(snapshot, signing_input, bounds) do
-        {:ok, %{grant: grant_compact}}
-      end
+    with {:ok, snapshot} <- Custody.snapshot(key_handle, :p256, :grant),
+         :ok <- RoleAttestationGate.verify(opts, snapshot, bounds, :p256),
+         {:ok, grant} <- build_grant(grant_input, snapshot.key_id),
+         {:ok, signing_input} <- produce_grant_signing_input(grant, bounds),
+         {:ok, grant_compact} <- sign_and_assemble(snapshot, signing_input, bounds) do
+      {:ok, %{grant: grant_compact}}
     end
   end
 

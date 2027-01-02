@@ -54,8 +54,8 @@ For a request envelope, `sign_report/3`:
 Grant signing is a separate issuer-side operation, `sign_grant/3`, whose handle must
 allow `:grant` on the immutable version returned by `key_snapshot/1`. Custody checks
 allowed purposes against the exact message on every path. Grant signing can require an
-Ed25519 role attestation. Content assertions bind content digests and context without
-granting authority or interpreting the content.
+[issuer role attestation](grants-and-roles.md#an-attested-issuer-role). Content assertions
+bind content digests and context without granting authority or interpreting the content.
 
 ## What the application owns
 

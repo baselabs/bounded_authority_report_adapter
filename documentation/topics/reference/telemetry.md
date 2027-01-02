@@ -23,7 +23,7 @@ Objects (one per object kind):
 |---|---|
 | `:report` | `sign_report/3` |
 | `:anchor` | `sign_anchor/3` |
-| `:grant` | `sign_grant/3` |
+| `:grant` | `sign_grant/3`, `BoundedAuthorityReportAdapter.V3.sign_attested_grant/3` |
 | `:key_transition` | `sign_key_transition/3` |
 | `:local_loopback_report` | `sign_local_loopback_report/3` |
 | `:content_assertion` | `sign_content_assertion/3` |
@@ -40,9 +40,8 @@ Objects (one per object kind):
 | `:enforcement_acknowledgment` | `sign_enforcement_acknowledgment/3` |
 | `:terminal_receipt` | `sign_terminal_receipt/3` |
 
-Each `BoundedAuthorityReportAdapter.V2` and `BoundedAuthorityReportAdapter.V3` entry point
-emits the object of the root function with the same name (`V3.sign_report/3` emits `:report`,
-and so on).
+An entry point on `BoundedAuthorityReportAdapter.V2` or `BoundedAuthorityReportAdapter.V3`
+with a namesake on the root module emits the same object as that function.
 
 Result classes (the classified outcome of a span):
 
@@ -51,7 +50,7 @@ Result classes (the classified outcome of a span):
 | `:ok` | The signing round-trip returned `{:ok, _}`. | Baseline; alert when the rate drops. |
 | `:invalid_input` | The object failed input validation, including report holder-key and grant-window mismatches. | Tracks refused inputs. |
 | `:invalid_key_handle` | The key handle is malformed, or `key_snapshot/1` failed or returned an invalid key or snapshot, or the version lacks the requested purpose. | Rate = handle wiring or custody-endpoint health. |
-| `:invalid_role_attestation` | A grant or budget signer refused its `:role_attestation` option: malformed, rejected by the protocol's verification, or not attesting the issuer role (and, on `V3.sign_grant/3`, any such option). | Rate = attestation supply or a caller trying to sign grants it is not attested for. Not a custody problem. |
+| `:invalid_role_attestation` | A grant or budget signer refused an invalid attestation. `V3.sign_attested_grant/3` also reports this class for a missing attestation, and `V3.sign_grant/3` reports it for any `:role_attestation` option. | Check attestation supply, trusted attestor settings and the issuer key binding. |
 | `:signing_failed` | The bytes failed purpose classification, `sign/3` failed or returned a malformed signature, or the signature failed verification against the snapshot key. | Rate = **custody misconfiguration**: the highest-priority signal this surface offers; a sustained nonzero rate means the handle is signing with the wrong key or failing outright. |
 | `:producer_error` | The protocol's producer or assembler rejected the signing input (bounds, field constraints). | Rate = caller input quality against the protocol contract. |
 

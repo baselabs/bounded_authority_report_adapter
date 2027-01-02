@@ -10,6 +10,7 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
   alias BoundedAuthorityProtocol.V3, as: ProtocolV3
   alias BoundedAuthorityReportAdapter, as: Adapter
   alias BoundedAuthorityReportAdapter.Custody
+  alias BoundedAuthorityReportAdapter.TestKeys
   alias BoundedAuthorityReportAdapter.V2
   alias BoundedAuthorityReportAdapter.V3
   alias BoundedAuthorityReportAdapter.VersionedCustodian
@@ -21,6 +22,7 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
     sign_local_loopback_report: :loopback_proof,
     sign_anchor: :chain_anchor,
     sign_grant: :grant,
+    sign_attested_grant: :grant,
     sign_key_transition: :key_transition,
     sign_content_assertion: :content_assertion,
     sign_action_approval: :action_approval,
@@ -39,6 +41,7 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
 
   @output_fields %{
     sign_grant: :grant,
+    sign_attested_grant: :grant,
     sign_anchor: :anchor,
     sign_key_transition: :key_transition,
     sign_content_assertion: :content_assertion,
@@ -54,7 +57,7 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
   test "every shipped signer uses one version and rejects every other purpose before custody" do
     probes = probes()
     assert Enum.sort(Map.keys(probes)) == Enum.sort(shipped_signers())
-    assert length(shipped_signers()) == 28
+    assert length(shipped_signers()) == 29
 
     for {{_module, function} = entry, {call, key}} <- probes do
       purpose = Map.fetch!(@purpose, function)
@@ -276,6 +279,7 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
     ec_issuer = key(:p256, "ec-issuer")
     ec_holder = key(:p256, "ec-holder")
     ec_next = key(:p256, "ec-next")
+    ec_attested_opts = %{role_attestation: TestKeys.ec_role_attestation(ec_issuer, @now)}
 
     {:ok, %{grant: grant}} =
       issue_grant(&Adapter.sign_grant/2, issuer, grant_input(holder, V1.Operation))
@@ -530,6 +534,9 @@ defmodule BoundedAuthorityReportAdapter.CustodyPurposeTest do
            )
          end, ec_holder},
       {V3, :sign_grant} => {fn handle -> V3.sign_grant(ec_grant_in, handle, %{}) end, ec_issuer},
+      {V3, :sign_attested_grant} =>
+        {fn handle -> V3.sign_attested_grant(ec_grant_in, handle, ec_attested_opts) end,
+         ec_issuer},
       {V3, :sign_anchor} =>
         {fn handle -> V3.sign_anchor(anchor_input(), handle, %{}) end, ec_holder},
       {V3, :sign_key_transition} =>

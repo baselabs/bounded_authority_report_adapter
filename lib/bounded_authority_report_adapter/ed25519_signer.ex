@@ -9,12 +9,12 @@ defmodule BoundedAuthorityReportAdapter.Ed25519Signer do
   alias BoundedAuthorityProtocol.Delegation
   alias BoundedAuthorityProtocol.Ed25519
   alias BoundedAuthorityProtocol.OfflineGrant
-  alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestation
   alias BoundedAuthorityProtocol.V1
   alias BoundedAuthorityProtocol.V2
   alias BoundedAuthorityReportAdapter.ContentSigner
   alias BoundedAuthorityReportAdapter.Custody
   alias BoundedAuthorityReportAdapter.Options
+  alias BoundedAuthorityReportAdapter.RoleAttestationGate
   alias BoundedAuthorityReportAdapter.Telemetry
 
   import Bitwise
@@ -76,7 +76,7 @@ defmodule BoundedAuthorityReportAdapter.Ed25519Signer do
       with {:ok, opts} <- normalize_opts(opts, :invalid_grant, :grant),
            bounds = Map.get(opts, :bounds, %{}),
            {:ok, snapshot} <- Custody.snapshot(handle, :ed25519, :grant),
-           :ok <- role_attestation_gate(opts, snapshot, bounds),
+           :ok <- RoleAttestationGate.verify(opts, snapshot, bounds, :ed25519),
            {:ok, grant} <- build_grant(input, snapshot.key_id, protocol),
            {:ok, signing_input} <- produced(protocol.grant_signing_input(grant, bounds)),
            {:ok, compact} <-
@@ -170,28 +170,6 @@ defmodule BoundedAuthorityReportAdapter.Ed25519Signer do
       {:error, _option} -> {:error, input_error}
     end
   end
-
-  # The optional issuer-role gate (`bap-role-attestation/1`), before the producer and before
-  # `sign/3`. The caller supplies the attestation and the attestor key it trusts. The subject
-  # is always the handle's key snapshot, so a handle cannot present another key's
-  # attestation. The protocol checks the signature, the subject, self-attestation and the
-  # validity window; this gate adds that the attested role is "issuer".
-  def role_attestation_gate(%{role_attestation: attestation}, snapshot, bounds) do
-    expected = %RoleAttestation.ExpectedAttestation{
-      attestor: attestation.attestor,
-      subject_key_id: snapshot.key_id,
-      subject_public_key: snapshot.public_key,
-      now: Map.get(attestation, :now, System.system_time(:second)),
-      bounds: bounds
-    }
-
-    case RoleAttestation.verify_attestation(attestation.compact, expected) do
-      {:ok, %RoleAttestation.AttestationFacts{role: "issuer"}} -> :ok
-      _refused -> {:error, :invalid_role_attestation}
-    end
-  end
-
-  def role_attestation_gate(_opts, _snapshot, _bounds), do: :ok
 
   defp validate_grant_for_proof(grant, public_key, issued_at) do
     with {:ok, thumbprint} <- BoundedAuthorityReportAdapter.public_key_thumbprint(public_key),

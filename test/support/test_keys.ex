@@ -14,6 +14,7 @@ defmodule BoundedAuthorityReportAdapter.TestKeys do
   Compiled only in `:test` (via `mix.exs` `elixirc_paths`).
   """
 
+  alias BoundedAuthorityProtocol.RoleAttestation.ES256.V1, as: ES256RoleAttestation
   alias BoundedAuthorityProtocol.V1
   alias BoundedAuthorityProtocol.V3
 
@@ -102,6 +103,36 @@ defmodule BoundedAuthorityReportAdapter.TestKeys do
 
   @doc "An arbitrary additional deterministic P-256 keypair (seed `s`)."
   def ec_keypair(seed), do: :crypto.generate_key(:ecdh, :prime256v1, seed)
+
+  @doc "Builds a signed ES256 role-attestation option for the given subject and time."
+  def ec_role_attestation(subject, now, overrides \\ %{}) do
+    {public, private} = ec_keypair(<<211::256>>)
+
+    attestor = %V1.HistoricalPublicKey{
+      key_id: "p256-attestor",
+      public_key: public,
+      valid_from: now - 600,
+      valid_before: now + 7200
+    }
+
+    attestation = %ES256RoleAttestation.RoleAttestation{
+      attestor_key_id: attestor.key_id,
+      jti: "urn:example:attestation:es256",
+      key_id: subject.key_id,
+      public_key: subject.public,
+      role: "issuer",
+      nbf: now - 100,
+      exp: now + 3600
+    }
+
+    {:ok, input} =
+      ES256RoleAttestation.attestation_signing_input(struct!(attestation, overrides), %{})
+
+    {:ok, compact} =
+      ES256RoleAttestation.assemble_compact(input, ec_sign_raw_low_s(input.message, private))
+
+    %{compact: compact, attestor: attestor, now: now}
+  end
 
   @doc """
   The raw RFC 7638 EC thumbprint (32 bytes) for a 65-byte uncompressed-SEC1

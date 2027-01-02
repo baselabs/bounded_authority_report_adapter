@@ -21,8 +21,7 @@ defmodule BoundedAuthorityReportAdapter.Options do
   #
   # The result is {:ok, map} or {:error, key}, where key names the offending option, or is
   # :options when the problem is not one option's value. The entry point maps that to its
-  # closed error. Omitting the options argument is each sign_*/3's %{} default and never
-  # reaches here.
+  # closed error. Entry points that take optional options pass %{} when they are omitted.
 
   alias BoundedAuthorityProtocol.V1.Bounds
 
@@ -43,8 +42,8 @@ defmodule BoundedAuthorityReportAdapter.Options do
     record_bytes: :integer
   }
 
-  # The options each kind of entry point accepts, on every signing module. V3.sign_grant/3
-  # accepts :role_attestation here only to refuse it with its own closed error.
+  # V3.sign_grant/3 and V3.sign_attested_grant/3 use the same schema. After normalization,
+  # the former refuses :role_attestation and the latter requires it.
   @schemas %{
     report: %{bounds: :bounds, issued_at: :integer, proof_id: :binary},
     anchor: %{bounds: :bounds, anchored_at: :integer},

@@ -17,7 +17,10 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
 
   alias BoundedAuthorityProtocol.RoleAttestation.V1, as: RoleAttestationV1
   alias BoundedAuthorityProtocol.V1
+  alias BoundedAuthorityProtocol.V3, as: ProtocolV3
   alias BoundedAuthorityReportAdapter.TestKeys
+  alias BoundedAuthorityReportAdapter.V3
+  alias BoundedAuthorityReportAdapter.VersionedCustodian
 
   @now 1_750_000_000
 
@@ -356,10 +359,8 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
     end
   end
 
-  describe "the v3 surface fails closed on the option (the profile is Ed25519-bound)" do
+  describe "the ordinary V3 grant signer refuses the option" do
     test "V3.sign_grant rejects a map-form role_attestation" do
-      alias BoundedAuthorityReportAdapter.V3
-
       {compact, attestor_pub} = issuer_attestation()
 
       assert {:error, :invalid_role_attestation} =
@@ -373,10 +374,111 @@ defmodule BoundedAuthorityReportAdapter.SignGrantRoleAttestationTest do
     end
 
     test "V3.sign_grant rejects the keyword-list idiom too (no silent drop)" do
-      alias BoundedAuthorityReportAdapter.V3
-
       assert {:error, :invalid_role_attestation} =
                V3.sign_grant(grant_input(), issuer_handle(), role_attestation: :anything)
+    end
+  end
+
+  describe "V3.sign_attested_grant/3" do
+    setup do
+      {public, private} = TestKeys.ec_issuer_keypair()
+      {holder, _} = TestKeys.ec_holder_keypair()
+      issuer = %{suite: :p256, key_id: "p256-issuer", public: public, private: private}
+
+      input = %{
+        grant_input()
+        | holder_thumbprint: TestKeys.ec_thumbprint_raw(holder),
+          operations: [%ProtocolV3.Operation{name: @operation, selectors: [:all]}]
+      }
+
+      store = VersionedCustodian.start(issuer, [:grant])
+
+      on_exit(fn ->
+        if Process.alive?(store), do: VersionedCustodian.stop(store)
+      end)
+
+      %{input: input, issuer: issuer, store: store, handle: {VersionedCustodian, store}}
+    end
+
+    test "signs the same protected header and payload as the ordinary grant signer", c do
+      attestation = TestKeys.ec_role_attestation(c.issuer, @now, %{nbf: @now})
+
+      assert {:ok, %{grant: attested}} =
+               V3.sign_attested_grant(c.input, c.handle,
+                 role_attestation: Map.to_list(attestation)
+               )
+
+      assert {:ok, %{grant: ordinary}} = V3.sign_grant(c.input, c.handle)
+
+      assert [:snapshot, {:sign, :grant, 1, first, _}, :snapshot, {:sign, :grant, 1, second, _}] =
+               VersionedCustodian.calls(c.store)
+
+      assert first == second
+      [header, payload, _] = String.split(attested, ".")
+      assert [^header, ^payload, _] = String.split(ordinary, ".")
+
+      trusted = %V1.TrustedIssuer{key_id: c.issuer.key_id, public_key: c.issuer.public}
+      assert {:ok, _} = ProtocolV3.verify_grant(attested, trusted, expected_grant())
+    end
+
+    test "refuses a missing or malformed option before asking custody for a snapshot", c do
+      for opts <- [%{}, [], [role_attestation: nil], [role_attestation: [compact: "bad"]]] do
+        assert {:error, :invalid_role_attestation} =
+                 V3.sign_attested_grant(c.input, c.handle, opts)
+
+        assert VersionedCustodian.calls(c.store) == []
+      end
+    end
+
+    test "refuses bad attestations before grant production or signing", c do
+      {other_key, _} = TestKeys.ec_holder_keypair()
+      valid = TestKeys.ec_role_attestation(c.issuer, @now)
+
+      cases = [
+        expired: %{valid | now: @now + 3600},
+        wrong_role: TestKeys.ec_role_attestation(c.issuer, @now, %{role: "holder"}),
+        wrong_key: TestKeys.ec_role_attestation(c.issuer, @now, %{public_key: other_key}),
+        wrong_key_id: TestKeys.ec_role_attestation(c.issuer, @now, %{key_id: "other-issuer"}),
+        ed25519: attestation_opts(issuer_attestation()).role_attestation,
+        malformed: %{valid | compact: "malformed"}
+      ]
+
+      for {{label, attestation}, count} <- Enum.with_index(cases, 1) do
+        assert V3.sign_attested_grant(c.input, c.handle, %{role_attestation: attestation}) ==
+                 {:error, :invalid_role_attestation},
+               inspect(label)
+
+        assert VersionedCustodian.calls(c.store) == List.duplicate(:snapshot, count)
+      end
+
+      assert {:error, :invalid_role_attestation} =
+               V3.sign_attested_grant(%{}, c.handle, role_attestation: %{valid | compact: "bad"})
+
+      assert {:error, :invalid_grant} =
+               V3.sign_attested_grant(%{}, c.handle, role_attestation: valid)
+
+      assert VersionedCustodian.calls(c.store) == List.duplicate(:snapshot, length(cases) + 2)
+    end
+
+    test "applies grant bounds to the attestation before signing", c do
+      attestation = TestKeys.ec_role_attestation(c.issuer, @now)
+
+      assert {:error, :invalid_role_attestation} =
+               V3.sign_attested_grant(c.input, c.handle,
+                 role_attestation: attestation,
+                 bounds: [anchor_bytes: byte_size(attestation.compact) - 1]
+               )
+
+      assert VersionedCustodian.calls(c.store) == [:snapshot]
+    end
+
+    test "ordinary V3 grants refuse even a valid ES256 attestation before custody", c do
+      attestation = TestKeys.ec_role_attestation(c.issuer, @now)
+
+      assert {:error, :invalid_role_attestation} =
+               V3.sign_grant(c.input, c.handle, role_attestation: attestation)
+
+      assert VersionedCustodian.calls(c.store) == []
     end
   end
 

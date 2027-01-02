@@ -172,29 +172,30 @@ The same operation with a P-256 issuer and holder, capped at 1 to 50 units:
 {:ok, ec_holder_thumbprint} = BoundedAuthorityReportAdapter.public_key_thumbprint(ec_holder_public)
 {:ok, {ec_issuer_key_id, ec_issuer_public_key, _, _}} = MyApp.DevP256Key.key_snapshot({:issuer, "recipe-ec-issuer"})
 
-{:ok, %{grant: ec_stock_grant}} =
-  BoundedAuthorityReportAdapter.V3.sign_grant(
-    %{
-      issuer: "https://issuer.example",
-      grant_id: "urn:example:grant:stock-2",
-      audiences: ["https://inventory.example"],
-      issued_at: now,
-      not_before: now,
-      expires_at: now + 3600,
-      holder_thumbprint: ec_holder_thumbprint,
-      operations: [
-        %V3.Operation{
-          name: "reserve_stock",
-          selectors: [
-            {:equals, ["warehouse"], {:string, "north"}},
-            {:gte, ["quantity"], {:integer, 1}},
-            {:lte, ["quantity"], {:integer, 50}}
-          ]
-        }
+ec_issuer = {MyApp.DevP256Key, {:issuer, "recipe-ec-issuer"}}
+
+ec_stock_input = %{
+  issuer: "https://issuer.example",
+  grant_id: "urn:example:grant:stock-2",
+  audiences: ["https://inventory.example"],
+  issued_at: now,
+  not_before: now,
+  expires_at: now + 3600,
+  holder_thumbprint: ec_holder_thumbprint,
+  operations: [
+    %V3.Operation{
+      name: "reserve_stock",
+      selectors: [
+        {:equals, ["warehouse"], {:string, "north"}},
+        {:gte, ["quantity"], {:integer, 1}},
+        {:lte, ["quantity"], {:integer, 50}}
       ]
-    },
-    {MyApp.DevP256Key, {:issuer, "recipe-ec-issuer"}}
-  )
+    }
+  ]
+}
+
+{:ok, %{grant: ec_stock_grant}} =
+  BoundedAuthorityReportAdapter.V3.sign_grant(ec_stock_input, ec_issuer)
 
 ec_trusted = %V1.TrustedIssuer{key_id: ec_issuer_key_id, public_key: ec_issuer_public_key}
 
@@ -220,7 +221,7 @@ reserve_v3 =
 
 Requires: nothing beyond this package. The attestor is your authority service.
 
-`sign_grant/3` requires the `:grant` purpose on the signing version. With the
+Ed25519 `sign_grant/3` requires the `:grant` purpose on the signing version. With the
 `:role_attestation` option an independently trusted attestor must also attest the issuer role
 for that key in a `bap-role-attestation/1` compact.
 The adapter takes the subject from the handle's `key_snapshot/1`, never from the
@@ -308,5 +309,51 @@ role_attestation = [compact: attestation, attestor: trusted_attestor, now: now]
 `sign_offline_grant/3`, `sign_budget_assertion/3`, `sign_budget_window/3` and
 `BoundedAuthorityReportAdapter.V2.sign_grant/3` accept the same option.
 
-The role-attestation profile binds Ed25519 keys, so `BoundedAuthorityReportAdapter.V3.sign_grant/3`
-refuses the option with `{:error, :invalid_role_attestation}`.
+For a P-256 issuer, call `BoundedAuthorityReportAdapter.V3.sign_attested_grant/3`
+with a `bap-role-attestation-es256/1` compact. The option has the same fields as the
+Ed25519 form. The attestor key is also a P-256 key. `V3.sign_grant/3` refuses the
+option with `{:error, :invalid_role_attestation}`.
+
+In this example the authority service issues the attestation in process. The issuer
+then uses that attestation to sign the P-256 stock grant from above.
+
+```elixir
+alias BoundedAuthorityProtocol.Es256
+alias BoundedAuthorityProtocol.RoleAttestation.ES256.V1, as: ES256RoleAttestation
+
+{ec_attestor_public, ec_attestor_private} = :crypto.generate_key(:ecdh, :prime256v1)
+
+ec_attestor = %V1.HistoricalPublicKey{
+  key_id: "p256-attestor-1",
+  public_key: ec_attestor_public,
+  valid_from: now - 300,
+  valid_before: now + 7200
+}
+
+{:ok, ec_attestation_input} =
+  ES256RoleAttestation.attestation_signing_input(
+    %ES256RoleAttestation.RoleAttestation{
+      attestor_key_id: ec_attestor.key_id,
+      jti: "urn:example:attestation:recipe-ec-issuer",
+      key_id: ec_issuer_key_id,
+      public_key: ec_issuer_public_key,
+      role: "issuer",
+      nbf: now - 60,
+      exp: now + 3600
+    },
+    %{}
+  )
+
+der = :crypto.sign(:ecdsa, :sha256, ec_attestation_input.message, [ec_attestor_private, :prime256v1])
+{:ok, raw} = Es256.der_to_raw(der)
+{:ok, low_s} = Es256.normalize_low_s(raw)
+{:ok, ec_attestation} = ES256RoleAttestation.assemble_compact(ec_attestation_input, low_s)
+
+{:ok, %{grant: ec_attested_grant}} =
+  BoundedAuthorityReportAdapter.V3.sign_attested_grant(ec_stock_input, ec_issuer,
+    role_attestation: [compact: ec_attestation, attestor: ec_attestor, now: now]
+  )
+
+is_binary(ec_attested_grant)
+#=> true
+```

@@ -9,15 +9,14 @@ current revocation, replay admission and execution. See [framework integration](
 
 ## Does the adapter verify anything?
 
-It self-verifies each signature it produces against the resolved public key and can verify
-an Ed25519 issuer-role attestation. It is not a general credential verifier; the protocol
-package supplies that API.
+It checks each signature it produces against the resolved public key. Grant signing can
+verify an [issuer role attestation](../concepts/grants-and-roles.md#an-attested-issuer-role).
+Use the protocol package for general credential verification.
 
 ## How does a key get permission to sign grants?
 
 Custody assigns `:grant` to the immutable issuer key version. Receivers configure issuer
-trust independently. The Ed25519 signer can also check an issuer role attestation against
-an explicitly trusted attestor.
+trust independently.
 
 ## Do single-use challenges prevent interception?
 

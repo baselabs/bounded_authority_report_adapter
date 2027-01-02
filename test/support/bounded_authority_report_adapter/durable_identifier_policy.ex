@@ -114,6 +114,7 @@ defmodule BoundedAuthorityReportAdapter.DurableIdentifierPolicy do
                        "test/bounded_authority_report_adapter/range_and_artifact_test.exs",
                        "test/bounded_authority_report_adapter/report_preflight_test.exs",
                        "test/bounded_authority_report_adapter/selector_float_refusal_test.exs",
+                       "test/bounded_authority_report_adapter/sign_grant_role_attestation_test.exs",
                        "test/bounded_authority_report_adapter/v3_sign_test.exs",
                        "test/doc_samples_test.exs",
                        "test/support/test_keys.ex"

@@ -524,6 +524,9 @@ ec_stranger_handle =
 {:error, :invalid_role_attestation}
 ```
 
+To sign with an ES256 issuer role attestation, follow the
+[attested grant example](../../topics/concepts/grants-and-roles.md#an-attested-issuer-role).
+
 ```elixir
 defmodule Demo.P256DerHandle do
   @moduledoc false

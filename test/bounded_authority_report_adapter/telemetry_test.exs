@@ -370,6 +370,20 @@ defmodule BoundedAuthorityReportAdapter.TelemetryTest do
     end
   end
 
+  test "an attested grant refusal uses the existing grant object and attestation class" do
+    {result, events} =
+      capture_events(fn ->
+        BoundedAuthorityReportAdapter.V3.sign_attested_grant(%{}, nil, %{})
+      end)
+
+    assert result == {:error, :invalid_role_attestation}
+
+    assert Enum.map(events, fn {_, _, metadata} -> metadata end) == [
+             %{object: :grant},
+             %{object: :grant, result_class: :invalid_role_attestation}
+           ]
+  end
+
   # --- sign_span never alters the signer's return ---------------------------------
 
   test "sign_span returns the wrapped value unchanged (ok and error shapes)" do

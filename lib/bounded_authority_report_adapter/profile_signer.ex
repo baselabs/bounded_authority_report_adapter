@@ -15,7 +15,6 @@ defmodule BoundedAuthorityReportAdapter.ProfileSigner do
       proper_list?: 1,
       require_non_empty_nonce: 1,
       required_binary: 2,
-      role_attestation_gate: 3,
       sign_and_assemble: 4,
       string_list?: 1,
       typed?: 3,
@@ -36,6 +35,7 @@ defmodule BoundedAuthorityReportAdapter.ProfileSigner do
   alias BoundedAuthorityProtocol.V1.Jcs
   alias BoundedAuthorityProtocol.V2
   alias BoundedAuthorityReportAdapter.Custody
+  alias BoundedAuthorityReportAdapter.RoleAttestationGate
   alias BoundedAuthorityReportAdapter.Telemetry
 
   @query_artifact_format "io.bounded-authority/query-projection"
@@ -47,7 +47,7 @@ defmodule BoundedAuthorityReportAdapter.ProfileSigner do
            :ok <- validate_offline_grant(input),
            bounds = Map.get(opts, :bounds, %{}),
            {:ok, snapshot} <- Custody.snapshot(handle, :ed25519, :offline_grant),
-           :ok <- role_attestation_gate(opts, snapshot, bounds),
+           :ok <- RoleAttestationGate.verify(opts, snapshot, bounds, :ed25519),
            grant = struct!(OfflineGrant.Grant, Map.put(input, :key_id, snapshot.key_id)),
            {:ok, signing_input} <- produced(OfflineGrant.grant_signing_input(grant, bounds)),
            {:ok, compact} <-
@@ -79,7 +79,7 @@ defmodule BoundedAuthorityReportAdapter.ProfileSigner do
            :ok <- validate_budget_assertion(input),
            bounds = Map.get(opts, :bounds, %{}),
            {:ok, snapshot} <- Custody.snapshot(handle, :ed25519, :budget_assertion),
-           :ok <- role_attestation_gate(opts, snapshot, bounds),
+           :ok <- RoleAttestationGate.verify(opts, snapshot, bounds, :ed25519),
            assertion =
              struct!(BudgetAssertion.Assertion, Map.put(input, :key_id, snapshot.key_id)),
            {:ok, signing_input} <- produced(BudgetAssertion.signing_input(assertion, bounds)),
@@ -100,7 +100,7 @@ defmodule BoundedAuthorityReportAdapter.ProfileSigner do
       with {:ok, opts} <- normalize_opts(opts, :invalid_budget_window, :budget),
            bounds = Map.get(opts, :bounds, %{}),
            {:ok, snapshot} <- Custody.snapshot(handle, :ed25519, :budget_window),
-           :ok <- role_attestation_gate(opts, snapshot, bounds),
+           :ok <- RoleAttestationGate.verify(opts, snapshot, bounds, :ed25519),
            {:ok, attestation} <- build_budget_window(input, snapshot.key_id),
            {:ok, signing_input} <-
              produced(BudgetWindow.attestation_signing_input(attestation, bounds)),

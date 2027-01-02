@@ -14,8 +14,9 @@ and [Getting started](documentation/tutorials/getting-started.md) for a runnable
    `purpose` and that `BoundedAuthorityReportAdapter.Custody.purpose/1` returns
    `{:ok, purpose}` for the exact message. Accepting `:grant` from the caller alone
    skips the byte check. Keep grant keys in issuer custody and configure receiver trust
-   independently. Supply a trusted attestor in `:role_attestation` when policy requires
-   independent Ed25519 issuer-role evidence.
+   independently. When policy requires issuer-role evidence, supply `:role_attestation`
+   to `sign_grant/3` for Ed25519 or to `BoundedAuthorityReportAdapter.V3.sign_attested_grant/3`
+   for ES256. See [grants and roles](documentation/topics/concepts/grants-and-roles.md#an-attested-issuer-role).
 4. Sign the exact typed request authorized by the grant. Use the named holder and
    operation, honor its selectors, and derive `cast_arguments` with
    `BoundedAuthorityProtocol.V1.Json.decode/2` from the bytes you send. Passing a raw

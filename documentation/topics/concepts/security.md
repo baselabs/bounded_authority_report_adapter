@@ -55,8 +55,9 @@ clock skew and the invocation identity through grant expiry plus skew. See
 [replay reservation](../../how-to/framework-integration.md#9-reserve-replay-identities).
 
 **Misuse: treating a signing purpose as issuer trust.** Custody controls which keys can
-sign a grant. Configure the issuer key at the verifier independently. An Ed25519 signer
-can also require a `:role_attestation` for the issuer role and exact snapshot key.
+sign a grant. Configure the issuer key at the verifier independently. A grant signer
+can also require an [issuer role attestation](grants-and-roles.md#an-attested-issuer-role)
+for the exact snapshot key.
 
 **Misuse: treating a signed limit as an enforced limit.** Offline grants, budget assertions and
 budget windows carry numbers. The adapter signs them and counts nothing. An accepting host that

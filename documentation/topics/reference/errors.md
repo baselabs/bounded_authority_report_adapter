@@ -6,8 +6,8 @@ tuple `{:producer_error, :invalid}`. Errors carry no key IDs, bytes or input con
 
 ## Public function result contracts
 
-Unqualified types belong to the function’s module. Signing functions also export a
-`/2` form, equivalent to `/3` with `%{}` options, with the same result contract.
+Unqualified types belong to the function’s module. Signing functions with optional
+options also export a `/2` form, equivalent to `/3` with `%{}` options.
 
 | Function | Success | Error |
 |---|---|---|
@@ -37,6 +37,7 @@ Unqualified types belong to the function’s module. Signing functions also expo
 | `BoundedAuthorityReportAdapter.V3.sign_report/3` | `{:ok, envelope()}` | `{:error, sign_error()}` |
 | `BoundedAuthorityReportAdapter.V3.sign_anchor/3` | `{:ok, anchor_compact()}` | `{:error, anchor_sign_error()}` |
 | `BoundedAuthorityReportAdapter.V3.sign_grant/3` | `{:ok, grant_compact()}` | `{:error, grant_sign_error()}` |
+| `BoundedAuthorityReportAdapter.V3.sign_attested_grant/3` | `{:ok, grant_compact()}` | `{:error, grant_sign_error()}` |
 | `BoundedAuthorityReportAdapter.V3.sign_key_transition/3` | `{:ok, transition_compact()}` | `{:error, transition_sign_error()}` |
 | `BoundedAuthorityReportAdapter.V3.sign_content_assertion/3` | `{:ok, BoundedAuthorityReportAdapter.content_assertion_compact()}` | `{:error, BoundedAuthorityReportAdapter.content_assertion_sign_error()}` |
 | `BoundedAuthorityReportAdapter.V3.sign_action_approval/3` | `{:ok, BoundedAuthorityReportAdapter.action_approval_compact()}` | `{:error, BoundedAuthorityReportAdapter.action_approval_sign_error()}` |
@@ -88,8 +89,7 @@ as `nil` or `[:bounds]`. Examples of invalid option values include `proof_id: ni
 
 A nested `:bounds` value may be a plain map, a keyword list with unique atom keys,
 or a `BoundedAuthorityProtocol.V1.Bounds` struct. A malformed `:role_attestation` value is
-`:invalid_role_attestation` (see below). Calling an entry point without the options argument
-means `%{}`.
+`:invalid_role_attestation` (see below). Entry points with optional options use `%{}` by default.
 
 | Atom | Meaning | What to check | Fix |
 |---|---|---|---|
@@ -100,7 +100,7 @@ means `%{}`.
 | `:selector_mismatch` | The report's `cast_arguments` do not satisfy the selectors of the grant's operation, checked with the contract-major's `Selector.match_all/3` under the `:bounds` option. | The arguments against the operation's selectors. | Send arguments within the grant, or use a grant whose selectors admit them. |
 | `:invalid_anchor` | The input is not a map; `anchor_id`, `chain_id` or `chain_hash` is missing or not a binary; or `sequence` is missing or not a non-negative integer. | The map against `anchor_input()`. | Fix the anchor fields. |
 | `:invalid_grant` | The input is not a map; `issuer`, `grant_id` or `holder_thumbprint` is missing or not a binary; `issued_at`, `not_before` or `expires_at` is missing or not an integer; `audiences` is missing, empty, improper or not all strings; or `operations` is missing, empty or not a list. For offline and delegated grants, also an unexpected field or a missing or wrong `limits`, `parent_compact`, `depth` or `offline`. | The map against `grant_input()`, `offline_grant_input()` or `delegated_grant_input()`. | Fix the grant fields. |
-| `:invalid_role_attestation` | The `:role_attestation` option of `sign_grant/3`, `sign_offline_grant/3`, `sign_budget_assertion/3` or `sign_budget_window/3` is malformed (including an explicit `nil`); the protocol package's `BoundedAuthorityProtocol.RoleAttestation.V1.verify_attestation/2` rejected it (attestor signature, subject, self-attestation, window containment, `now` outside `[nbf, exp)`); or the attested role is not `"issuer"`. On the `V3` surface, any `:role_attestation` option. | The compact is a `bap-role-attestation/1` attestation for the handle's own key; the attestor key and its validity window are the ones you trust; `now` is the time you mean. | Fix the attestation or the trusted attestor key. The subject always comes from the handle, never from the option. |
+| `:invalid_role_attestation` | The option is malformed, the protocol rejects the attestation, or the attested role is not `"issuer"`. See [the V3 surface](#the-v3-surface) for required and refused options. | The compact's profile matches the signing function, the subject matches the handle's key ID and public key, the attestor key and window match your trust configuration, and `now` falls within the attestation's window. | Supply a valid [issuer role attestation](../concepts/grants-and-roles.md#an-attested-issuer-role) with the trusted attestor key. |
 | `:invalid_content_assertion` | The options are invalid (see above), or a `sign_content_assertion/3` input field (`jti`, `iss`, `aud`, `sub`, `profile`, `profile_digest`, `content_digest`, `prev` as binaries; `gen`, `iat`, `nbf`, `exp` as integers) is missing or of the wrong type. | The map against `content_assertion_input()`; the options' shape. | Fix the input or the options. |
 | `:invalid_action_approval` | The input map, record, or options have the wrong shape. | The fields and types under [Action approval signing](#action-approval-signing). | Fix the input or the options. |
 | `:invalid_budget_assertion` | A `sign_budget_assertion/3` field is missing, unexpected or of the wrong type, or the options are invalid. | The map against `budget_assertion_input()`. | Fix the input or the options. |
@@ -129,9 +129,9 @@ means `%{}`.
 - `:signing_failed` also when `sign/3` returns a DER signature or a raw signature whose
   `r` or `s` is out of range. A high-S signature is not an error; the adapter converts it.
 - `:invalid_report` when `grant_compact` is not a contract-major-3 grant.
-- `:invalid_role_attestation` from `V3.sign_grant/3` whenever `:role_attestation` is
-  present in the options: that surface has no role-attestation gate and refuses the option
-  rather than ignore it. `V3`'s `grant_sign_error/0` type lists it.
+- `:invalid_role_attestation` from `V3.sign_grant/3` when `:role_attestation` is present.
+- `:invalid_role_attestation` from `V3.sign_attested_grant/3` when `:role_attestation` is
+  missing or fails the checks above. The compact must use `bap-role-attestation-es256/1`.
 
 ## Selector values and erratum 6
 
