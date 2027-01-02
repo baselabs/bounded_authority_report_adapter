@@ -8,7 +8,7 @@ For changes to an existing integration, follow the [upgrading guide](../../how-t
 | Bounded Authority Report Adapter | Current 2.x release line | 2.0.0 | Security fixes land in the latest release of the current major. |
 | Elixir | 1.18, 1.19 and 1.20 | 1.18 | Qualification covers these toolchain lanes. |
 | Erlang/OTP | 27 through 29 | 27 | The protocol codecs use the standard library's `:json` module. |
-| `bounded_authority_protocol` | `~> 2.3` | 2.3.0 | Provides canonical signing inputs, assembly and verification, including the ES256 role-attestation profile. |
+| `bounded_authority_protocol` | `~> 2.3` | 2.3.0 | Required at runtime for canonical signing inputs, assembly and verification, including the ES256 role-attestation profile. |
 | `telemetry` | `~> 1.3` | 1.3.0 | Required at runtime for value-free signing events. |
 | `igniter` | `~> 0.8` | 0.8.0 | Optional dependency for scaffolding a key handle. |
 

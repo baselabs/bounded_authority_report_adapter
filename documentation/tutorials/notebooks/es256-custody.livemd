@@ -524,8 +524,62 @@ ec_stranger_handle =
 {:error, :invalid_role_attestation}
 ```
 
-To sign with an ES256 issuer role attestation, follow the
-[attested grant example](../../topics/concepts/grants-and-roles.md#an-attested-issuer-role).
+`V3.sign_attested_grant/3` takes the option instead, with an attestation signed by a P-256 attestor.
+See [An attested issuer role](../../topics/concepts/grants-and-roles.md#an-attested-issuer-role).
+
+```elixir
+alias BoundedAuthorityProtocol.Es256
+alias BoundedAuthorityProtocol.RoleAttestation.ES256.V1, as: ES256RoleAttestation
+
+{ec_attestor_public, ec_attestor_private} = :crypto.generate_key(:ecdh, :prime256v1)
+ec_attestor = validity.(%{key_id: "attestor-ec-key-1", public: ec_attestor_public})
+
+{:ok, ec_attestation_input} =
+  ES256RoleAttestation.attestation_signing_input(
+    %ES256RoleAttestation.RoleAttestation{
+      attestor_key_id: ec_attestor.key_id,
+      jti: "urn:example:attestation:ec-issuer-1",
+      key_id: ec_issuer.key_id,
+      public_key: ec_issuer.public,
+      role: "issuer",
+      nbf: now - 60,
+      exp: now + 3_600
+    },
+    %{}
+  )
+
+attestation_der =
+  :crypto.sign(:ecdsa, :sha256, ec_attestation_input.message, [ec_attestor_private, :prime256v1])
+
+{:ok, attestation_raw} = Es256.der_to_raw(attestation_der)
+{:ok, attestation_signature} = Es256.normalize_low_s(attestation_raw)
+
+{:ok, ec_attestation} =
+  ES256RoleAttestation.assemble_compact(ec_attestation_input, attestation_signature)
+
+{:ok, %{grant: ec_attested_grant}} =
+  Adapter.V3.sign_attested_grant(ec_grant_input, ec_issuer_handle,
+    role_attestation: [compact: ec_attestation, attestor: ec_attestor, now: now]
+  )
+
+{:ok, ec_attested_facts} =
+  V3.verify_grant(ec_attested_grant, ec_trusted_issuer, %{
+    expected_grant
+    | audience: "https://maintenance.example"
+  })
+
+# No attestation.
+{:error, :invalid_role_attestation} =
+  Adapter.V3.sign_attested_grant(ec_grant_input, ec_issuer_handle, %{})
+
+facts_of.(ec_attested_facts, [:version, :authorization])
+```
+
+<!-- livebook:{"output":true} -->
+
+```
+[version: 3, authorization: :not_evaluated]
+```
 
 ```elixir
 defmodule Demo.P256DerHandle do
